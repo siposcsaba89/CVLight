@@ -24,7 +24,9 @@ add_library(${PROJECT_NAME} ${PUBLIC_HDRS} ${SRCS})
 set (PROGRAMS src/kernels/convolv.cl)
 option(EMBED_PROGRAM_FILES "Embed kernels into the library" FALSE)
 set(COMPILE_IN_BUILD_TYPE_IF_POSSIBLE FALSE)
-set(PROGRAM_RUNTIME_SOURCE_DIR "./kernels/")
+set (PROGRAM_RUNTIME_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/kernels" CACHE STRING "Kernel prefix path" FORCE)
+message(STATUS ${PROGRAM_RUNTIME_SOURCE_DIR})
+
 create_programs("${PROGRAMS}"
     output ${PROJECT_NAME}
     COMPILE_IN_BUILD_TYPE_IF_POSSIBLE 
