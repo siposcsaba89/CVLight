@@ -12,12 +12,11 @@ if (NOT TARGET ::CVLight)
 endif()
 
 add_executable(${PROJECT_NAME} main.cpp)
+target_link_libraries(${PROJECT_NAME} PRIVATE ::CVLight)
 set_target_properties(${PROJECT_NAME} PROPERTIES DEBUG_POSTFIX _d)
 set_target_properties(${PROJECT_NAME} PROPERTIES FOLDER examples)
 if (MSVC)
     target_compile_options(${PROJECT_NAME} PRIVATE "/MP")
 endif()
-target_link_libraries(${PROJECT_NAME} PRIVATE ::CVLight)
-
 install(TARGETS ${PROJECT_NAME} DESTINATION bin)
 
