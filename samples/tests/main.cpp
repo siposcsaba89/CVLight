@@ -45,7 +45,7 @@ int main()
             img_data.data());
         napalm::Buffer * out = ctx->createBuffer(w * h * chc);
 
-        napalm::cv::convolv(ctx, in, out, w, h, chc, kenel, 3, 3);
+        cvl::convolv(ctx, in, out, w, h, chc, kenel, 3, 3);
 
 
         vector<uint8_t> img_data_out(w * h * chc);
@@ -75,7 +75,7 @@ int main()
             napalm::DATA_TYPE_UNORM_INT8), napalm::ImgRegion(w,h));
         ctx->finish(0);
 
-        napalm::cv::convolv(ctx, in, out, kenel, 3, 3);
+        cvl::convolv(ctx, in, out, kenel, 3, 3);
         ctx->finish(0);
 
         vector<uint8_t> img_data_out(w * h * chc);

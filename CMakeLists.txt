@@ -20,8 +20,13 @@ set(SRCS
     src/cv_light.cpp
 )
 
+find_package(Eigen3 REQUIRED CONFIG)
+
 add_library(${PROJECT_NAME} ${PUBLIC_HDRS} ${SRCS})
-set (PROGRAMS src/kernels/convolv.cl)
+set (PROGRAMS 
+    src/kernels/convolv.cl
+    src/kernels/demosaic_dfpd.cl #directional filtering posterior decision
+)
 option(EMBED_PROGRAM_FILES "Embed kernels into the library" FALSE)
 set(COMPILE_IN_BUILD_TYPE_IF_POSSIBLE FALSE)
 set (PROGRAM_RUNTIME_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/kernels" CACHE STRING "Kernel prefix path" FORCE)
@@ -48,7 +53,7 @@ endif()
 source_group("CVLight" FILES ${PUBLIC_HDRS})
 source_group("src" FILES ${SRCS})
 
-target_link_libraries(${PROJECT_NAME} PUBLIC ::napalm)
+target_link_libraries(${PROJECT_NAME} PUBLIC ::napalm Eigen3::Eigen)
 
 include(GenerateExportHeader)
 generate_export_header(${PROJECT_NAME} EXPORT_FILE_NAME ${CMAKE_BINARY_DIR}/gen/${PROJECT_NAME}/${PROJECT_NAME}_export.h)
