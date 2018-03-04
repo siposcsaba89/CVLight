@@ -1,6 +1,8 @@
+#include "..\include\CVLight\cv_light.h"
 #include <CVLight/cv_light.h>
 #include <napalm/gen/programs/convolv.h>
 #include <napalm/gen/programs/demosaic_dfpd.h>
+#include <napalm/gen/programs/linearize.h>
 
 namespace cvl
 {
@@ -79,6 +81,30 @@ void demosaic(napalm::Context * ctx, const napalm::Img * input,
         napalm::ImgRegion(w, h).getBlocks(loc_size_x, loc_size_y),
         napalm::ImgRegion(loc_size_x, loc_size_y),
         input, output, int32_t(mosaic_info.pattern + 0), w, h);
+}
+void linerize(napalm::Context * ctx, const napalm::Img * input, 
+    napalm::Img * output,
+    const LinearizationInfo & linearize_info)
+{
+    float black_level = linearize_info.black_delta_h + linearize_info.black_delta_v +
+        linearize_info.black_level;
+    float scale = 1.0f / (linearize_info.white_level - black_level);
+    
+    black_level *= scale;
+
+    scale *= 65535;
+
+    napalm::gen::linearize linearize(*napalm::ProgramStore::create(ctx));
+    int32_t w = linearize_info.active_area.w;
+    int32_t h = linearize_info.active_area.h;
+    const int loc_size_x = 16;
+    const int loc_size_y = 16;
+    linearize("linearize")(0,
+        napalm::ImgRegion(w, h).getBlocks(loc_size_x, loc_size_y),
+        napalm::ImgRegion(loc_size_x, loc_size_y),
+        input, output, black_level, scale, 
+        linearize_info.active_area.x, linearize_info.active_area.y, 
+        linearize_info.active_area.w, linearize_info.active_area.h);
 }
 }
 

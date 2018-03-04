@@ -26,6 +26,8 @@ add_library(${PROJECT_NAME} ${PUBLIC_HDRS} ${SRCS})
 set (PROGRAMS 
     src/kernels/convolv.cl
     src/kernels/demosaic_dfpd.cl #directional filtering posterior decision
+    src/kernels/linearize.cl
+    src/kernels/histogram.cl
 )
 option(EMBED_PROGRAM_FILES "Embed kernels into the library" FALSE)
 set(COMPILE_IN_BUILD_TYPE_IF_POSSIBLE FALSE)
