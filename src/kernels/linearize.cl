@@ -14,3 +14,72 @@ void linearize(read_only image2d_t img,write_only image2d_t img_out, float black
     }
     
 }
+
+
+kernel
+void linearize_reorder(read_only image2d_t img, write_only image2d_t img_out, float black_level, float scale,
+    global uchar * bayer_pattern_matrix,
+    int bpms_x, int bpms_y,
+    int x, int y,
+    int w, int h)
+{
+    int i = get_global_id(0) * 2 + x;
+    int j = get_global_id(1) * 2 + y;
+    {
+        bool green_1 = false;
+        for (int k = 0; k < 2; ++k)
+        {
+            for (int l = 0; l < 2; ++l)
+            {
+
+                if (i + l < x + w && j + k < y + h)
+                {
+                    float clr = read_imagef(img, (int2)(i + l, j + k)).x * scale - black_level;
+                    ////clr = 1.0f;
+                    uchar color = bayer_pattern_matrix[((j + k) % bpms_y) * bpms_x + ((i + l) % bpms_x)];
+                    if (color == 0)
+                        write_imagef(img_out, (int2)(i - x + 0, j - y + 0), clamp(clr, 0.0f, 1.0f));
+                    else if (color == 2)
+                        write_imagef(img_out, (int2)(i - x + 1, j - y + 1), clamp(clr, 0.0f, 1.0f));
+                    else if (color == 1 && green_1 == false)
+                    {
+                        write_imagef(img_out, (int2)(i - x + 1, j - y + 0), clamp(clr, 0.0f, 1.0f));
+                        green_1 == true;
+                    }
+                    else if (color == 1 && green_1 == true)
+                    {
+                        write_imagef(img_out, (int2)(i - x + 0, j - y + 1), clamp(clr, 0.0f, 1.0f));
+                    }
+                    else
+                        write_imagef(img_out, (int2)(i - x + l, j - y + k), 1.0f);
+                    //write_imagef(img_out, (int2)(i - x + l, j - y + k), clr);
+
+                }
+            }
+        }
+    }
+
+}
+
+
+kernel
+void linearize_with_lut(read_only image2d_t img, write_only image2d_t img_out,
+    float black_level, float scale,
+    global ushort * lut,
+    int lut_size,
+    int x, int y,
+    int w, int h)
+{
+    int i = get_global_id(0) + x;
+    int j = get_global_id(1) + y;
+    if (i < x + w && j < y + h)
+    {
+        ushort orig_c = (ushort)(read_imagef(img, (int2)(i, j)).x * 65535.0f);
+        
+        float orig_color = lut[orig_c < lut_size? orig_c : lut_size - 1] / 65535.0f;
+        float clr = orig_color * scale - black_level;
+        write_imagef(img_out, (int2)(i - x, j - y), clamp(clr, 0.0f, 1.0f));
+    }
+
+}
+

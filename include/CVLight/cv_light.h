@@ -1,7 +1,7 @@
 #pragma once
 #include <napalm/napalm.h>
 #include <Eigen/dense>
-
+#include <vector>
 namespace cvl
 {
 
@@ -28,20 +28,26 @@ namespace cvl
         enum Pattern : int32_t
         {
             PATTERN_RGGB = 0,
-            PATTERN_BGGR = 1,
+            PATTERN_BGGR = 3,
             PATTERN_GBRG = 2,
-            PATTERN_GRBG = 3
+            PATTERN_GRBG = 1,
+            PATTERN_NON_SET = 256
         };
 
         enum DataFormat : int32_t
         {
             DATA_FORMAT_UINT16 = 0,
-            DATA_FORMAT_UINT8 = 1
+            DATA_FORMAT_UINT8 = 1,
+            DATA_FORMAT_NOT_SET = 256
         };
 
-        Pattern pattern;
-        DataFormat data_format;
-        Rect2i active_area;
+        Pattern pattern = PATTERN_NON_SET;
+        DataFormat data_format = DATA_FORMAT_NOT_SET;
+        
+        std::vector<uint8_t> color_table; //0 red 1 green 2 blue
+        int32_t pattern_size_x = 0;
+        int32_t pattern_size_y = 0;
+
     };
 
     struct LinearizationInfo
@@ -51,6 +57,7 @@ namespace cvl
         float black_delta_h = 0.0f;
         float black_delta_v = 0.0f;
         Rect2i active_area;
+        std::vector<uint16_t> linearization_table;
     };
 
     void convolv(napalm::Context * ctx, const napalm::Buffer * input, napalm::Buffer * output,
@@ -65,6 +72,12 @@ namespace cvl
 
     void linerize(napalm::Context * ctx, const napalm::Img * input,
         napalm::Img * output,
+        const LinearizationInfo & linearize_info,
+        napalm::Buffer * d_bayer_pattern_matrix = nullptr, int32_t bpms_x = -1, int32_t bpms_y = -1);
+    void linerize(napalm::Context * ctx, const napalm::Img * input,
+        napalm::Img * output,
+        napalm::Buffer * lut,
+        int32_t lut_size,
         const LinearizationInfo & linearize_info);
 
 }
