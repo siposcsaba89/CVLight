@@ -68,16 +68,12 @@ namespace cvl
 
     void demosaic(napalm::Context * ctx, const napalm::Img * input,
         napalm::Img * output,
-        const MosaicInfo & mosaic_info);
+        const MosaicInfo & mosaic_info,
+        napalm::Buffer * d_bayer_pattern_matrix);
 
     void linerize(napalm::Context * ctx, const napalm::Img * input,
         napalm::Img * output,
         const LinearizationInfo & linearize_info,
-        napalm::Buffer * d_bayer_pattern_matrix = nullptr, int32_t bpms_x = -1, int32_t bpms_y = -1);
-    void linerize(napalm::Context * ctx, const napalm::Img * input,
-        napalm::Img * output,
-        napalm::Buffer * lut,
-        int32_t lut_size,
-        const LinearizationInfo & linearize_info);
+        napalm::Buffer * lut);
 
 }

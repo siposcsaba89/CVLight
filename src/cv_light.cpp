@@ -68,9 +68,11 @@ void convolv(napalm::Context * ctx, const napalm::Img * input, napalm::Img * out
             input, output, w, h, kernel_data, k_width, k_height);
     }
 }
+
 void demosaic(napalm::Context * ctx, const napalm::Img * input, 
     napalm::Img * output, 
-    const MosaicInfo & mosaic_info)
+    const MosaicInfo & mosaic_info,
+    napalm::Buffer * d_bayer_pattern_matrix)
 {
     napalm::gen::demosaic_dfpd demosaic(*napalm::ProgramStore::create(ctx));
     int32_t w = output->img_size.x;
@@ -82,11 +84,11 @@ void demosaic(napalm::Context * ctx, const napalm::Img * input,
         napalm::ImgRegion(loc_size_x, loc_size_y),
         input, output, int32_t(mosaic_info.pattern + 0), w, h);
 }
+
 void linerize(napalm::Context * ctx, const napalm::Img * input, 
     napalm::Img * output,
     const LinearizationInfo & linearize_info,
-    napalm::Buffer * d_bayer_pattern_matrix, 
-    int32_t bpms_x, int32_t bpms_y)
+    napalm::Buffer * lut)
 {
     float black_level = linearize_info.black_delta_h + linearize_info.black_delta_v +
         linearize_info.black_level;
@@ -97,22 +99,22 @@ void linerize(napalm::Context * ctx, const napalm::Img * input,
     scale *= 65535;
 
     napalm::gen::linearize linearize(*napalm::ProgramStore::create(ctx));
-    int32_t w = linearize_info.active_area.w / 2;
-    int32_t h = linearize_info.active_area.h / 2;
+    int32_t w = linearize_info.active_area.w;
+    int32_t h = linearize_info.active_area.h;
     const int loc_size_x = 16;
     const int loc_size_y = 16;
     
-    if (d_bayer_pattern_matrix)
+    if (lut)
     {
-        linearize("linearize_reorder")(0,
+        linearize("linearize_with_lut")(0,
             napalm::ImgRegion(w, h).getBlocks(loc_size_x, loc_size_y),
             napalm::ImgRegion(loc_size_x, loc_size_y),
             input, output, black_level, scale,
-            d_bayer_pattern_matrix,
-            bpms_x, bpms_y,
+            lut,
+            linearize_info.linearization_table.size(),
             linearize_info.active_area.x, linearize_info.active_area.y,
             linearize_info.active_area.w, linearize_info.active_area.h);
-
+    
     }
     else
     {
@@ -140,14 +142,7 @@ void linerize(napalm::Context * ctx, const napalm::Img * input, napalm::Img * ou
     int32_t h = linearize_info.active_area.h;
     const int loc_size_x = 16;
     const int loc_size_y = 16;
-    linearize("linearize_with_lut")(0,
-        napalm::ImgRegion(w, h).getBlocks(loc_size_x, loc_size_y),
-        napalm::ImgRegion(loc_size_x, loc_size_y),
-        input, output, black_level, scale,
-        lut,
-        lut_size,
-        linearize_info.active_area.x, linearize_info.active_area.y,
-        linearize_info.active_area.w, linearize_info.active_area.h);
+   
 }
 }
 
