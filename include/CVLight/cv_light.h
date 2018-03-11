@@ -4,7 +4,7 @@
 #include <vector>
 namespace cvl
 {
-
+    const Eigen::Vector3f XYZD50_white(0.9642f, 1.0000f, 0.8251f);
     template<typename T>
     struct Rect2
     {
@@ -76,6 +76,16 @@ namespace cvl
         const float calibColortemp1,
         const float calibColortemp2);
 
+    Eigen::Matrix3f T_XYZ_D50_Cam(
+        const Eigen::Matrix3f * T_FM, /// forward matrix
+        const Eigen::Matrix3f & T_AB, /// analog balance
+        const Eigen::Matrix3f * T_CC, /// camera calibration
+        const Eigen::Matrix3f * T_CM, /// color matrix
+        float calib_color_temp1, /// forward matrix2
+        float calib_color_temp2, /// forward matrix2
+        float user_color_temp
+    );
+
     struct LinearizationInfo
     {
         float black_level = 0.0f;
@@ -95,7 +105,8 @@ namespace cvl
     void demosaic(napalm::Context * ctx, const napalm::Img * input,
         napalm::Img * output,
         const MosaicInfo & mosaic_info,
-        napalm::Buffer * d_bayer_pattern_matrix);
+        napalm::Buffer * d_bayer_pattern_matrix,
+        napalm::Buffer * d_sRGB_cam);
 
     void linerize(napalm::Context * ctx, const napalm::Img * input,
         napalm::Img * output,

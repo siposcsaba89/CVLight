@@ -12,13 +12,13 @@ namespace cvl
     {
         Eigen::Matrix3f MA; Eigen::Matrix3f MA_inv;
         MA << 
-            (0.8951000f, 0.2664000f, -0.1614000f,
+            0.8951000f, 0.2664000f, -0.1614000f,
             -0.7502000f, 1.7135000f, 0.0367000f,
-            0.0389000f, -0.0685000f, 1.0296000f);
+            0.0389000f, -0.0685000f, 1.0296000f;
         MA_inv <<
-            (0.9869929f, -0.1470543f, 0.1599627f,
+            0.9869929f, -0.1470543f, 0.1599627f,
             0.4323053f, 0.5183603f, 0.0492912f,
-            -0.0085287f, 0.0400428f, 0.9684867f);
+            -0.0085287f, 0.0400428f, 0.9684867f;
             
         Eigen::Vector3f PS = MA * C_source_WXYZ;
         PS  << 1.0f / PS.x(), 1.0f / PS.y(), 1.0f / PS.z();
@@ -125,8 +125,8 @@ namespace cvl
             Eigen::Vector3f userColorTemp_xyY = CCTTransformToCIExy(userColortemp);
             //need to check inverse
             float det = 1.0f / (calibColorTemp1_xyY.x() * calibColorTemp2_xyY.z() - calibColorTemp2_xyY.x() * calibColorTemp1_xyY.z());
-            float alfa = det * (calibColorTemp2_xyY.z() * userColorTemp_xyY.x() - calibColorTemp2_xyY.x() * userColorTemp_xyY.z());
-            float beta = det * (-calibColorTemp1_xyY.z() * userColorTemp_xyY.x() + calibColorTemp1_xyY.x() * userColorTemp_xyY.z());
+            alfa = det * (calibColorTemp2_xyY.z() * userColorTemp_xyY.x() - calibColorTemp2_xyY.x() * userColorTemp_xyY.z());
+            beta = det * (-calibColorTemp1_xyY.z() * userColorTemp_xyY.x() + calibColorTemp1_xyY.x() * userColorTemp_xyY.z());
         }
         else
         {
@@ -171,6 +171,41 @@ namespace cvl
         }
         
         return start_it;
+    }
+
+    Eigen::Matrix3f T_XYZ_D50_Cam(const Eigen::Matrix3f * T_FM,
+        const Eigen::Matrix3f & T_AB, 
+        const Eigen::Matrix3f * T_CC, 
+        const Eigen::Matrix3f * T_CM, 
+        float calib_color_temp1,
+        float calib_color_temp2, 
+        float user_color_temp)
+    {
+        float alpha, beta;
+        findInterpolationCoefficients(calib_color_temp1, calib_color_temp2, user_color_temp, alpha, beta);
+        
+        Eigen::Matrix3f T_XYZ_D50_Cam_mat;
+        Eigen::Vector3f camNeutralxyZ = CCTTransformToCIExy(user_color_temp);
+        float scale = 1.0f / camNeutralxyZ.z();
+        Eigen::Matrix3f T_Cam_XYZ = T_AB * (alpha * T_CC[0] + beta * T_CC[1]) * (alpha * T_CM[0] + beta * T_CM[1]);
+        Eigen::Vector3f sourceWhiteBalance = /*T_Cam_XYZ */ Eigen::Vector3f(camNeutralxyZ.x() * scale, 1.0f, (1 - camNeutralxyZ.x() - camNeutralxyZ.z()) * scale);
+        Eigen::Vector3f cameraNeutral = T_Cam_XYZ * Eigen::Vector3f(camNeutralxyZ.x() * scale, 1.0f, (1 - camNeutralxyZ.x() - camNeutralxyZ.z()) * scale);
+
+        if (T_FM)
+        {
+            Eigen::Matrix3f T_CC_AB = (T_AB * (alpha * T_CC[0] + beta * T_CC[1])).inverse();
+            Eigen::Vector3f ref_neutral = T_CC_AB * cameraNeutral;
+            Eigen::Matrix3f D = (ref_neutral.asDiagonal()).inverse();
+            T_XYZ_D50_Cam_mat = (alpha * T_FM[0] + beta * T_FM[1]) * D * T_CC_AB;
+        }
+        else
+        {
+            Eigen::Matrix3f T_CA = BradfordCromaticAdaptationMatrix(sourceWhiteBalance, XYZD50_white);
+
+            T_XYZ_D50_Cam_mat = T_CA * T_Cam_XYZ.inverse();
+        }
+
+        return T_XYZ_D50_Cam_mat;
     }
 
 
@@ -240,7 +275,8 @@ void convolv(napalm::Context * ctx, const napalm::Img * input, napalm::Img * out
 void demosaic(napalm::Context * ctx, const napalm::Img * input, 
     napalm::Img * output, 
     const MosaicInfo & mosaic_info,
-    napalm::Buffer * d_bayer_pattern_matrix)
+    napalm::Buffer * d_bayer_pattern_matrix,
+    napalm::Buffer * d_sRGB_cam)
 {
     napalm::gen::demosaic_dfpd demosaic(*napalm::ProgramStore::create(ctx));
     int32_t w = output->img_size.x;
@@ -250,7 +286,8 @@ void demosaic(napalm::Context * ctx, const napalm::Img * input,
     demosaic("dfpd_demosaic_image_image_avalue_kernel")(0,
         napalm::ImgRegion(w, h).getBlocks(loc_size_x, loc_size_y),
         napalm::ImgRegion(loc_size_x, loc_size_y),
-        input, output, int32_t(mosaic_info.pattern + 0), w, h);
+        input, output, int32_t(mosaic_info.pattern), w, h,
+        d_sRGB_cam);
 }
 
 void linerize(napalm::Context * ctx, const napalm::Img * input, 

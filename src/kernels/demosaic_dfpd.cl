@@ -373,7 +373,8 @@ demosaic_dfpd(local const float * bayer, int bayer_pattern,
 kernel void dfpd_demosaic_image_image_avalue_kernel(
     read_only image2d_t bayer_in,
     write_only image2d_t rgb_out,
-     int bayer_pattern, int w, int h)
+     int bayer_pattern, int w, int h,
+    global const float * T_sRGB_cam)
 {
     
     int ii = get_global_id(0);//blockDim.x * blockIdx.x + threadIdx.x;
@@ -404,12 +405,16 @@ kernel void dfpd_demosaic_image_image_avalue_kernel(
 
     if (jj < h && ii < w)
     {
+        float r = clamp(T_sRGB_cam[0] * R[i + j * s_w] + T_sRGB_cam[1] * G_v[i + j * s_w] + T_sRGB_cam[2] * B[i + j * s_w], 0.0f, 1.0f);
+        float g = clamp(T_sRGB_cam[3] * R[i + j * s_w] + T_sRGB_cam[4] * G_v[i + j * s_w] + T_sRGB_cam[5] * B[i + j * s_w], 0.0f, 1.0f);
+        float b = clamp(T_sRGB_cam[6] * R[i + j * s_w] + T_sRGB_cam[7] * G_v[i + j * s_w] + T_sRGB_cam[8] * B[i + j * s_w], 0.0f, 1.0f);
+
         write_imagef(rgb_out,
             (int2)(ii, jj) ,
             (float4)(
-                R[i + j * s_w], 
-                G_v[i + j * s_w], 
-                B[i + j * s_w],
+                r, 
+                g, 
+                b,
                 1.0f));
                 
         //write_imagef(rgb_out,
