@@ -1,4 +1,4 @@
-#include "..\include\CVLight\cv_light.h"
+#include "../include/CVLight/cv_light.h"
 #include <CVLight/cv_light.h>
 #include <napalm/gen/programs/convolv.h>
 #include <napalm/gen/programs/demosaic_dfpd.h>
@@ -6,7 +6,175 @@
 
 namespace cvl
 {
-void convolv(napalm::Context * ctx, const napalm::Buffer * input, napalm::Buffer * output, 
+    Eigen::Matrix3f BradfordCromaticAdaptationMatrix(
+        const Eigen::Vector3f & C_source_WXYZ, 
+        const Eigen::Vector3f & C_destination_WXYZ)
+    {
+        Eigen::Matrix3f MA; Eigen::Matrix3f MA_inv;
+        MA << 
+            (0.8951000f, 0.2664000f, -0.1614000f,
+            -0.7502000f, 1.7135000f, 0.0367000f,
+            0.0389000f, -0.0685000f, 1.0296000f);
+        MA_inv <<
+            (0.9869929f, -0.1470543f, 0.1599627f,
+            0.4323053f, 0.5183603f, 0.0492912f,
+            -0.0085287f, 0.0400428f, 0.9684867f);
+            
+        Eigen::Vector3f PS = MA * C_source_WXYZ;
+        PS  << 1.0f / PS.x(), 1.0f / PS.y(), 1.0f / PS.z();
+        Eigen::Vector3f PD = MA * C_destination_WXYZ;
+        
+        Eigen::Matrix3f T_CA = MA_inv * PD.asDiagonal() * (PS).asDiagonal() * MA;
+        return T_CA;
+    }
+
+    Eigen::Vector3f CCTTransformToCIExy(float ct)
+    {
+        Eigen::Vector3f xyY;
+
+        xyY.y() = 1.0f;
+        double x = 0;
+
+        double ctd = ct;
+
+        if (ctd >= 1600.0 && ctd < 4000.0)
+        {
+            x =
+                -0.2661239 * 1000000000 / (ctd * ctd * ctd)
+                - 0.234358f * 1000000 / (ctd * ctd)
+                + 0.8776956f * 1000 / ctd
+                + 0.17991f;
+        }
+        else if (ctd >= 4000.0 && ctd < 20000.0)
+        {
+            x =
+                -3.0258469 * 1000000000 / (ctd * ctd * ctd)
+                + 2.1070379 * 1000000 / (ctd * ctd)
+                + 0.2226347 * 1000 / ctd
+                + 0.24039f;
+
+        }
+
+        double y = 0.0;
+        if (ctd >= 1600.0 && ctd < 2222.0)
+        {
+            y =
+                -1.1063814 * x * x * x
+                - 1.34811020 * x * x
+                + 2.18555832 * x
+                - 0.20219683;
+        }
+        else if (ctd >= 2222.0 && ctd < 4000.0)
+        {
+            y =
+                -0.9549476 * x * x * x
+                - 1.37418593 * x * x
+                + 2.09137015 * x
+                - 0.16748867;
+        }
+        else if (ctd >= 4000.0 && ctd < 20000.0)
+        {
+            y =
+                3.081758 * x * x * x
+                - 5.8733867 * x * x
+                + 3.75112997 * x
+                - 0.37001483;
+        }
+
+        xyY.x() = float(x);
+        xyY.z() = float(y);
+
+        return xyY;
+    }
+
+    float CIExyToCCT(const Eigen::Vector3f & xyY)
+    {
+
+        double xe = 0.3366;
+        double ye = 0.1735;
+        double n = (xyY.x() - xe) / (xyY.z() - ye);
+        double A0 = -949.86315,
+            A1 = 6253.80338,
+            t1 = 0.92159,
+            A2 = 28.70599,
+            t2 = 0.20039,
+            A3 = 0.00004,
+            t3 = 0.07125;
+        float ct = float(
+            A0 + A1 * std::exp(-n / t1) + A2 * std::exp(-n / t2) + A3 * exp(-n / t3)
+            );
+        return 0.0f;
+    }
+
+    void findInterpolationCoefficients(
+        const float calibColortemp1, 
+        const float calibColortemp2, 
+        const float userColortemp, 
+        float & alfa, 
+        float & beta)
+    {
+        if (userColortemp <= calibColortemp1)
+        {
+            alfa = 1.0f;
+            beta = 0.0f;
+        }
+        else if (userColortemp > calibColortemp1 && userColortemp < calibColortemp2)
+        {
+            Eigen::Vector3f calibColorTemp1_xyY = CCTTransformToCIExy(calibColortemp1);
+            Eigen::Vector3f calibColorTemp2_xyY = CCTTransformToCIExy(calibColortemp2);
+            Eigen::Vector3f userColorTemp_xyY = CCTTransformToCIExy(userColortemp);
+            //need to check inverse
+            float det = 1.0f / (calibColorTemp1_xyY.x() * calibColorTemp2_xyY.z() - calibColorTemp2_xyY.x() * calibColorTemp1_xyY.z());
+            float alfa = det * (calibColorTemp2_xyY.z() * userColorTemp_xyY.x() - calibColorTemp2_xyY.x() * userColorTemp_xyY.z());
+            float beta = det * (-calibColorTemp1_xyY.z() * userColorTemp_xyY.x() + calibColorTemp1_xyY.x() * userColorTemp_xyY.z());
+        }
+        else
+        {
+            alfa = 0.0f;
+            beta = 1.0f;
+        }
+    }
+
+    Eigen::Vector3f CameraNeutralToCIExyWB(
+        const Eigen::Vector3f & camera_neutral, 
+        const Eigen::Matrix3f & T_AB, 
+        const Eigen::Matrix3f & T_CC1, 
+        const Eigen::Matrix3f & T_CC2, 
+        const Eigen::Matrix3f & T_CM1, 
+        const Eigen::Matrix3f & T_CM2,
+        const float calibColortemp1,
+        const float calibColortemp2)
+    {
+   
+        Eigen::Vector3f start_it(0.33242f, 1.0f, 0.34743f);
+        float alpha, beta;
+        Eigen::Vector3f prev_val(0.0f, 1.0f, 0.0f);
+        Eigen::Matrix3f T_Cam_XYZ;
+        Eigen::Vector3f P_XYZ;
+        int max_iter = 100;
+        int i = 0;
+        while ((start_it - prev_val).norm() > 0.01f && i < max_iter)
+        {
+            prev_val = start_it;
+            float color_temp = CIExyToCCT(start_it);
+            findInterpolationCoefficients(calibColortemp1, calibColortemp2, color_temp, alpha, beta);
+            
+            T_Cam_XYZ = T_AB * (alpha * T_CC1 + beta * T_CC2) * (alpha * T_CM1 + beta * T_CM2);
+            P_XYZ = T_Cam_XYZ.inverse() * camera_neutral;
+            float n = P_XYZ.sum();
+            start_it.x() = P_XYZ.x() / n;
+            start_it.y() = P_XYZ.y() / n;
+            ++i;
+
+            if (i == max_iter)
+                printf("CameraNeutralToCiexyWB cannot converge, max iteration (%d) reached \n", max_iter);
+        }
+        
+        return start_it;
+    }
+
+
+    void convolv(napalm::Context * ctx, const napalm::Buffer * input, napalm::Buffer * output,
     int width, int height, int channel_count, 
     const napalm::Buffer * kernel_data, int k_width, int k_height, int stream_idx)
 {

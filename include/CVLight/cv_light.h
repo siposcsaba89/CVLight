@@ -50,6 +50,32 @@ namespace cvl
 
     };
 
+
+    Eigen::Matrix3f BradfordCromaticAdaptationMatrix(
+        const Eigen::Vector3f & C_source_WXYZ,
+        const Eigen::Vector3f & C_destination_WXYZ);
+
+    Eigen::Vector3f CCTTransformToCIExy(float color_temperature);
+    float CIExyToCCT(const Eigen::Vector3f & xyY); ///color correlation temperature
+
+    void findInterpolationCoefficients(
+        const float calibColortemp1,
+        const float calibColortemp2,
+        const float userColortemp,
+        float & alfa,
+        float & beta
+    );
+
+    Eigen::Vector3f CameraNeutralToCIExyWB(
+        const Eigen::Vector3f & camera_neutral,
+        const Eigen::Matrix3f & T_AB,
+        const Eigen::Matrix3f & T_CC1,
+        const Eigen::Matrix3f & T_CC2,
+        const Eigen::Matrix3f & T_CM1,
+        const Eigen::Matrix3f & T_CM2,
+        const float calibColortemp1,
+        const float calibColortemp2);
+
     struct LinearizationInfo
     {
         float black_level = 0.0f;
