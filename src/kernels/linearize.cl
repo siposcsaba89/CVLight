@@ -63,7 +63,9 @@ void linearize_reorder(read_only image2d_t img, write_only image2d_t img_out, fl
 
 
 kernel
-void linearize_with_lut(read_only image2d_t img, write_only image2d_t img_out,
+void linearize_with_lut(
+    read_only image2d_t img, 
+    write_only image2d_t img_out,
     float black_level, float scale,
     global ushort * lut,
     int lut_size,

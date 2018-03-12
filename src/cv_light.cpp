@@ -307,16 +307,16 @@ void linerize(napalm::Context * ctx, const napalm::Img * input,
     int32_t w = linearize_info.active_area.w;
     int32_t h = linearize_info.active_area.h;
     const int loc_size_x = 16;
-    const int loc_size_y = 16;
+    const int loc_size_y = 16; 
     
-    if (lut)
+    if (lut) 
     {
         linearize("linearize_with_lut")(0,
             napalm::ImgRegion(w, h).getBlocks(loc_size_x, loc_size_y),
             napalm::ImgRegion(loc_size_x, loc_size_y),
             input, output, black_level, scale,
             lut,
-            linearize_info.linearization_table.size(),
+            int32_t(linearize_info.linearization_table.size()),
             linearize_info.active_area.x, linearize_info.active_area.y,
             linearize_info.active_area.w, linearize_info.active_area.h);
     
