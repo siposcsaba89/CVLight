@@ -370,6 +370,14 @@ demosaic_dfpd(local const float * bayer, int bayer_pattern,
 //            alpha_in[jj * w + ii]), out, ii * sizeof(uchar4), jj);
 //    }
 //}
+
+inline float GammaCompress_sRGB(float linear)
+{
+    return   (linear <= 0.0031308f)
+        ? (12.92f * linear)
+        : (1.055f * pow(linear, 1.0f / 1.7f) - 0.055f);
+}
+
 kernel void dfpd_demosaic_image_image_avalue_kernel(
     read_only image2d_t bayer_in,
     write_only image2d_t rgb_out,
@@ -409,12 +417,13 @@ kernel void dfpd_demosaic_image_image_avalue_kernel(
         float g = clamp(T_sRGB_cam[3] * R[i + j * s_w] + T_sRGB_cam[4] * G_v[i + j * s_w] + T_sRGB_cam[5] * B[i + j * s_w], 0.0f, 1.0f);
         float b = clamp(T_sRGB_cam[6] * R[i + j * s_w] + T_sRGB_cam[7] * G_v[i + j * s_w] + T_sRGB_cam[8] * B[i + j * s_w], 0.0f, 1.0f);
 
+        float scale = 1.0f;
         write_imagef(rgb_out,
             (int2)(ii, jj) ,
             (float4)(
-                r, 
-                g, 
-                b,
+                /*GammaCompress_sRGB*/(r * scale), 
+                /*GammaCompress_sRGB*/(g * scale), 
+                /*GammaCompress_sRGB*/(b * scale),
                 1.0f));
                 
         //write_imagef(rgb_out,

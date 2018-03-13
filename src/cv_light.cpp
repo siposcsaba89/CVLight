@@ -107,10 +107,10 @@ namespace cvl
     }
 
     void findInterpolationCoefficients(
-        const float calibColortemp1, 
-        const float calibColortemp2, 
-        const float userColortemp, 
-        float & alfa, 
+        const float calibColortemp1,
+        const float calibColortemp2,
+        const float userColortemp,
+        float & alfa,
         float & beta)
     {
         if (userColortemp <= calibColortemp1)
@@ -123,16 +123,25 @@ namespace cvl
             Eigen::Vector3f calibColorTemp1_xyY = CCTTransformToCIExy(calibColortemp1);
             Eigen::Vector3f calibColorTemp2_xyY = CCTTransformToCIExy(calibColortemp2);
             Eigen::Vector3f userColorTemp_xyY = CCTTransformToCIExy(userColortemp);
+            
+
             //need to check inverse
             float det = 1.0f / (calibColorTemp1_xyY.x() * calibColorTemp2_xyY.z() - calibColorTemp2_xyY.x() * calibColorTemp1_xyY.z());
             alfa = det * (calibColorTemp2_xyY.z() * userColorTemp_xyY.x() - calibColorTemp2_xyY.x() * userColorTemp_xyY.z());
             beta = det * (-calibColorTemp1_xyY.z() * userColorTemp_xyY.x() + calibColorTemp1_xyY.x() * userColorTemp_xyY.z());
+
+            
+
+            float x3 = alfa * calibColorTemp1_xyY.x() + beta * calibColorTemp2_xyY.x();
+            float y3 = alfa * calibColorTemp1_xyY.z() + beta * calibColorTemp2_xyY.z();
+            printf("%f == %f, %f == %f, alpha = %f, beta = %f \n", x3, userColorTemp_xyY.x(), y3, userColorTemp_xyY.z(), alfa, beta);
         }
         else
         {
             alfa = 0.0f;
             beta = 1.0f;
         }
+
     }
 
     Eigen::Vector3f CameraNeutralToCIExyWB(
@@ -189,8 +198,8 @@ namespace cvl
         float scale = 1.0f / camNeutralxyZ.z();
         Eigen::Matrix3f T_Cam_XYZ = T_AB * (alpha * T_CC[0] + beta * T_CC[1]) * (alpha * T_CM[0] + beta * T_CM[1]);
         Eigen::Vector3f sourceWhiteBalance = /*T_Cam_XYZ */ Eigen::Vector3f(camNeutralxyZ.x() * scale, 1.0f, (1 - camNeutralxyZ.x() - camNeutralxyZ.z()) * scale);
-        Eigen::Vector3f cameraNeutral = T_Cam_XYZ * Eigen::Vector3f(camNeutralxyZ.x() * scale, 1.0f, (1 - camNeutralxyZ.x() - camNeutralxyZ.z()) * scale);
-
+        Eigen::Vector3f cameraNeutral = Eigen::Vector3f(camNeutralxyZ.x(), 1.0f, camNeutralxyZ.z());
+        cameraNeutral /= cameraNeutral.y();
         if (T_FM)
         {
             Eigen::Matrix3f T_CC_AB = (T_AB * (alpha * T_CC[0] + beta * T_CC[1])).inverse();
