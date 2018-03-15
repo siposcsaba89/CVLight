@@ -371,18 +371,205 @@ demosaic_dfpd(local const float * bayer, int bayer_pattern,
 //    }
 //}
 
-inline float GammaCompress_sRGB(float linear)
+inline float GammaCompress_sRGB(float x)
 {
-    return   (linear <= 0.0031308f)
-        ? (12.92f * linear)
-        : (1.055f * pow(linear, 1.0f / 1.7f) - 0.055f);
+    if (x <= 0.0031308)
+        return x * 12.92f;   
+    else
+        return 1.055f * pow(x, 1.0f / 2.4f) - 0.055f;
 }
+
+inline float exposureRamp(float x,const float white, const float black, const float min_black)
+{
+    float slope = 1.0f / (white - black);
+    const float max_curve_x = 0.5f;
+    const float max_curve_y = 1.0f / 16.0f;
+    const float radius = min(min_black * max_curve_x,
+        max_curve_y / slope);
+    float q_scale = 0.0f;
+    if (radius > 0.0f)
+        q_scale = slope / (4.0f * radius);
+
+    if (x <= black - radius)
+        return 0.0f;
+
+    if (x >= black + radius)
+        return min((x - black) * slope, 1.0f);
+
+    float y = x - (black - radius);
+
+    return q_scale * y * y;
+}
+
+
+float exposureTone(float x, float exposure)
+{
+    if (exposure >= 0.0f)
+    {
+        const float slope = pow(2.0f, exposure);
+        const float a = 16.0f / 9.0f * (1.0f - slope);
+        const float b = slope - 0.5f * a;
+        const float c = 1.0f - a - b;
+        if (x <= 0.25f)
+            return x * slope;
+        else
+            return (a * x + b) * x + c;
+    }
+    else
+    {
+        return x;
+    }
+}
+
+
+
+inline float4 rgb2hsv(const float4 rgb)
+{
+    float4 hsv;
+    hsv.z = max(rgb.x, max(rgb.y, rgb.z));
+
+    float gap = hsv.z - min(rgb.x, min(rgb.y, rgb.z));
+
+    if (gap > 0.0f)
+    {
+        if (rgb.x == hsv.z)
+        {
+            hsv.x = (rgb.y - rgb.z) / gap;
+            if (hsv.x < 0.0f)
+            {
+                hsv.x += 6.0f;
+            }
+        }
+        else if (rgb.y == hsv.z)
+        {
+            hsv.x = 2.0f + (rgb.z - rgb.x) / gap;
+        }
+        else
+        {
+            hsv.x = 4.0f + (rgb.x - rgb.y) / gap;
+        }
+        hsv.y = gap / hsv.z;
+    }
+    else
+    {
+        hsv.x = 0.0f;
+        hsv.y = 0.0f;
+    }
+    return hsv;
+}
+inline float4 hsv2rgb(float4 hsv2)
+{
+    float4 rgb;
+    if (hsv2.y > 0.0f)
+    {
+
+        if (hsv2.x < 0.0f)
+            hsv2.x += 6.0f;
+
+        if (hsv2.x >= 6.0f)
+            hsv2.x -= 6.0f;
+
+        int  i = (int)hsv2.x;
+        float f = hsv2.x - (float)i;
+
+        float p = hsv2.z * (1.0f - hsv2.y);
+
+#define q	(hsv2.z * (1.0f - hsv2.y * f))
+#define t	(hsv2.z * (1.0f - hsv2.y * (1.0f - f)))
+
+        switch (i)
+        {
+        case 0: rgb.x = hsv2.z; rgb.y = t; rgb.z = p; break;
+        case 1: rgb.x = q; rgb.y = hsv2.z; rgb.z = p; break;
+        case 2: rgb.x = p; rgb.y = hsv2.z; rgb.z = t; break;
+        case 3: rgb.x = p; rgb.y = q; rgb.z = hsv2.z; break;
+        case 4: rgb.x = t; rgb.y = p; rgb.z = hsv2.z; break;
+        case 5: rgb.x = hsv2.z; rgb.y = p; rgb.z = q; break;
+        }
+
+#undef q
+#undef t
+    }
+    else
+    {
+        rgb.x = hsv2.z;
+        rgb.y = hsv2.z;
+        rgb.z = hsv2.z;
+    }
+    return rgb;
+}
+
+
+
+
+
+inline float4 hue_sat_correction(
+    read_only image3d_t hue_sat_map,
+    int hue_division,
+    int sat_division,
+    int val_division,
+    const float4  rgb)
+{
+    float4 hsv = rgb2hsv(rgb);
+    float hScale = (hue_division < 2) ? 0.0f : (hue_division * (1.0f / 6.0f));
+    float sScale = (float)(sat_division - 1);
+    float vScale = (float)(val_division - 1);
+    
+    float hScaled = hsv.x * hScale;
+    float sScaled = hsv.y * sScale;
+    float vScaled = hsv.z * vScale;
+    
+    const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
+        CLK_ADDRESS_CLAMP_TO_EDGE |
+        CLK_FILTER_LINEAR;
+    
+    float4 shift_scale = read_imagef(hue_sat_map, samplerA, 
+        (float4)(sScaled + 0.5f, hScaled + 0.5f, vScaled + 0.5f, 1.0f));
+    
+    shift_scale.x *= (6.0f / 360.0f);	// Convert to internal hue range.
+    
+    hsv.x += shift_scale.x;
+    
+    hsv.y = min(hsv.y * shift_scale.y, 1.0f);
+    
+    hsv.z = clamp(hsv.z * shift_scale.z, 0.0f, 1.0f);
+
+   
+
+   return hsv2rgb(hsv);
+}
+
 
 kernel void dfpd_demosaic_image_image_avalue_kernel(
     read_only image2d_t bayer_in,
     write_only image2d_t rgb_out,
      int bayer_pattern, int w, int h,
-    global const float * T_sRGB_cam)
+    global const float * T_RGB_cam,
+
+    //hue sat map params
+    read_only image3d_t hue_sat_map,
+    const int hue_division,
+    const int sat_division,
+    const int val_division,
+
+    //exposure curve params
+    float white,
+    float black,
+    float min_black,
+
+    //look table params
+    read_only image3d_t look_table,
+    const int look_hue_division,
+    const int look_sat_division,
+    const int look_val_division,
+
+    //tone mapping
+    float exposure_tone,
+    read_only image1d_t tone_mapping_table,
+    int table_size,
+
+    //final image
+    global const float * T_Final_RGB)
 {
     
     int ii = get_global_id(0);//blockDim.x * blockIdx.x + threadIdx.x;
@@ -413,17 +600,49 @@ kernel void dfpd_demosaic_image_image_avalue_kernel(
 
     if (jj < h && ii < w)
     {
-        float r = clamp(T_sRGB_cam[0] * R[i + j * s_w] + T_sRGB_cam[1] * G_v[i + j * s_w] + T_sRGB_cam[2] * B[i + j * s_w], 0.0f, 1.0f);
-        float g = clamp(T_sRGB_cam[3] * R[i + j * s_w] + T_sRGB_cam[4] * G_v[i + j * s_w] + T_sRGB_cam[5] * B[i + j * s_w], 0.0f, 1.0f);
-        float b = clamp(T_sRGB_cam[6] * R[i + j * s_w] + T_sRGB_cam[7] * G_v[i + j * s_w] + T_sRGB_cam[8] * B[i + j * s_w], 0.0f, 1.0f);
+        float4 rgb = (float4)(
+            clamp(T_RGB_cam[0] * R[i + j * s_w] + T_RGB_cam[1] * G_v[i + j * s_w] + T_RGB_cam[2] * B[i + j * s_w], 0.0f, 1.0f),
+            clamp(T_RGB_cam[3] * R[i + j * s_w] + T_RGB_cam[4] * G_v[i + j * s_w] + T_RGB_cam[5] * B[i + j * s_w], 0.0f, 1.0f),
+            clamp(T_RGB_cam[6] * R[i + j * s_w] + T_RGB_cam[7] * G_v[i + j * s_w] + T_RGB_cam[8] * B[i + j * s_w], 0.0f, 1.0f),
+            1.0f);
 
-        float scale = 1.0f;
+
+        //hue sat correction
+        rgb = hue_sat_correction(hue_sat_map, hue_division, sat_division, val_division, rgb);
+
+        //exposure curv
+        rgb.x = exposureRamp(rgb.x, white, black, min_black);
+        rgb.y = exposureRamp(rgb.y, white, black, min_black);
+        rgb.z = exposureRamp(rgb.z, white, black, min_black);
+
+        //look table
+        rgb = hue_sat_correction(look_table, look_hue_division, look_sat_division, look_val_division, rgb);
+
+        //tone mapping
+        const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
+            CLK_ADDRESS_CLAMP_TO_EDGE |
+            CLK_FILTER_LINEAR;
+        rgb.x = exposureTone(rgb.x, exposure_tone);
+        rgb.x = read_imagef(tone_mapping_table, samplerA, rgb.x * (table_size - 1.0f) + 0.5f).x;
+        rgb.y = exposureTone(rgb.y, exposure_tone);
+        rgb.y = read_imagef(tone_mapping_table, samplerA, rgb.y * (table_size - 1.0f) + 0.5f).x;
+        rgb.z = exposureTone(rgb.z, exposure_tone);
+        rgb.z = read_imagef(tone_mapping_table, samplerA, rgb.z * (table_size - 1.0f) + 0.5f).x;
+
+
+
+        rgb = (float4)(
+            clamp(T_Final_RGB[0] * rgb.x + T_Final_RGB[1] * rgb.y + T_Final_RGB[2] * rgb.z, 0.0f, 1.0f),
+            clamp(T_Final_RGB[3] * rgb.x + T_Final_RGB[4] * rgb.y + T_Final_RGB[5] * rgb.z, 0.0f, 1.0f),
+            clamp(T_Final_RGB[6] * rgb.x + T_Final_RGB[7] * rgb.y + T_Final_RGB[8] * rgb.z, 0.0f, 1.0f),
+            1.0f);
+
         write_imagef(rgb_out,
             (int2)(ii, jj) ,
             (float4)(
-                /*GammaCompress_sRGB*/(r * scale), 
-                /*GammaCompress_sRGB*/(g * scale), 
-                /*GammaCompress_sRGB*/(b * scale),
+                GammaCompress_sRGB(rgb.x),
+                GammaCompress_sRGB(rgb.y),
+                GammaCompress_sRGB(rgb.z),
                 1.0f));
                 
         //write_imagef(rgb_out,

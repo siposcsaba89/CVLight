@@ -28,6 +28,7 @@ set (PROGRAMS
     src/kernels/demosaic_dfpd.cl #directional filtering posterior decision
     src/kernels/linearize.cl
     src/kernels/histogram.cl
+    src/kernels/hsv_map_correct.cl
 )
 option(EMBED_PROGRAM_FILES "Embed kernels into the library" FALSE)
 set(COMPILE_IN_BUILD_TYPE_IF_POSSIBLE FALSE)
