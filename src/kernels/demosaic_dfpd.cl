@@ -43,8 +43,8 @@ typedef ushort uint16_t;
 typedef uchar uint8_t;
 
 //calculage G_h, G_v, D_h, D_v
-inline void interpolateGreen(local const float * bayer, int pattern,
-    local float * G_h,local  float * G_v,local  float * D_h,local  float * D_v, int j, int i,
+inline void interpolateGreen(local const ushort * bayer, int pattern,
+    local ushort * G_h,local  ushort * G_v,local  ushort * D_h,local  ushort * D_v, int j, int i,
     int s_w)
 {
     const float green_filter[] = { -0.25f, 0.5f, 0.5f, 0.5f, -0.25f };
@@ -58,28 +58,28 @@ inline void interpolateGreen(local const float * bayer, int pattern,
             green_filter[2] * bayer[j*s_w + i - 0] +
             green_filter[3] * bayer[j*s_w + i + 1] +
             green_filter[4] * bayer[j*s_w + i + 2];
-        float G_hh = clamp(green_val, 0.0f, 1.0f);
+        float G_hh = clamp(green_val, 0.0f, 65535.0f);
         green_val =
             green_filter[0] * bayer[j*s_w + i - 2 + 2] +
             green_filter[1] * bayer[j*s_w + i - 1 + 2] +
             green_filter[2] * bayer[j*s_w + i - 0 + 2] +
             green_filter[3] * bayer[j*s_w + i + 1 + 2] +
             green_filter[4] * bayer[j*s_w + i + 2 + 2];
-        float G_h_2 = clamp(green_val, 0.0f, 1.0f);
+        float G_h_2 = clamp(green_val, 0.0f, 65535.0f);
         green_val =
             green_filter[0] * bayer[(j - 2)*s_w + i] +
             green_filter[1] * bayer[(j - 1)*s_w + i] +
             green_filter[2] * bayer[(j - 0)*s_w + i] +
             green_filter[3] * bayer[(j + 1)*s_w + i] +
             green_filter[4] * bayer[(j + 2)*s_w + i];
-        float G_vv = clamp(green_val, 0.0f, 1.0f);
+        float G_vv = clamp(green_val, 0.0f, 65535.0f);
         green_val =
             green_filter[0] * bayer[(j - 2 + 2)*s_w + i] +
             green_filter[1] * bayer[(j - 1 + 2)*s_w + i] +
             green_filter[2] * bayer[(j - 0 + 2)*s_w + i] +
             green_filter[3] * bayer[(j + 1 + 2)*s_w + i] +
             green_filter[4] * bayer[(j + 2 + 2)*s_w + i];
-        float G_v_2 = clamp(green_val, 0.0f, 1.0f);
+        float G_v_2 = clamp(green_val, 0.0f, 65535.0f);
 
         D_h[j*s_w + i - 0] = fabs((bayer[j*s_w + i - 0] - G_hh) - (bayer[j*s_w + i + 2] - G_h_2));
         D_v[j*s_w + i - 0] = fabs((bayer[j*s_w + i - 0] - G_vv) - (bayer[(j + 2)*s_w + i] - G_v_2));
@@ -95,7 +95,7 @@ inline void interpolateGreen(local const float * bayer, int pattern,
     //GRGRGRGR .. row
     else //if (isGreenRed(j, i) || isGreenBlue(j, i))
     {
-        float g = bayer[j*s_w + i - 0];
+        ushort g = bayer[j*s_w + i - 0];
         G_h[j*s_w + i - 0] = g;
         G_v[j*s_w + i - 0] = g;
         D_h[j*s_w + i - 0] = 0;
@@ -103,8 +103,8 @@ inline void interpolateGreen(local const float * bayer, int pattern,
     }
 }
 
-inline void calculateMaskAndGreenCh(local const float * bayer, int pattern,
-    local float * G_h, local float * G_v, local float * D_h, local float * D_v, int j, int i,
+inline void calculateMaskAndGreenCh(local const ushort * bayer, int pattern,
+    local ushort * G_h, local ushort * G_v, local ushort * D_h, local ushort * D_v, int j, int i,
     int s_w)
 {
     if (isRed(j, i, pattern) || isBlue(j, i, pattern))
@@ -117,7 +117,7 @@ inline void calculateMaskAndGreenCh(local const float * bayer, int pattern,
 
         float d_v = D_v[i - 2 + (j - 2) * s_w] + 3 * D_v[i - 0 + (j - 2) * s_w] + D_v[i + 2 + (j - 2) * s_w] +
             D_v[i - 1 + (j - 1) * s_w] + D_v[i + 1 + (j - 1) * s_w] +
-            D_v[i - 2 + (j - 0) * s_w] + 3 * D_v[i - 0 + (j - 0) * s_w] + D_v[i + 2 + (j - 0) * s_w];
+            D_v[i - 2 + (j - 0) * s_w] + 3.0f * D_v[i - 0 + (j - 0) * s_w] + D_v[i + 2 + (j - 0) * s_w];
         float mask = (d_v >= d_h);
         if (mask > 0)
         {
@@ -127,8 +127,8 @@ inline void calculateMaskAndGreenCh(local const float * bayer, int pattern,
     }
 }
 
-inline void calculateRedBlueOnGreenCh(local const float * bayer, int pattern,
-    local float * G, local float * R, local float * B, int j, int i,
+inline void calculateRedBlueOnGreenCh(local const ushort * bayer, int pattern,
+    local ushort * G, local ushort * R, local ushort * B, int j, int i,
     int s_w)
 {
 
@@ -141,19 +141,19 @@ inline void calculateRedBlueOnGreenCh(local const float * bayer, int pattern,
 
     if (isGreenRed(j, i, pattern))
     {
-        R[j * s_w + i] = clamp(r, 0.0f, 1.0f);
-        B[j * s_w + i] = clamp(b, 0.0f, 1.0f);
+        R[j * s_w + i] = clamp(r, 0.0f, 65535.0f);
+        B[j * s_w + i] = clamp(b, 0.0f, 65535.0f);
     }
     else if (isGreenBlue(j, i, pattern))
     {
-        B[j * s_w + i] = clamp(r, 0.0f, 1.0f);
-        R[j * s_w + i] = clamp(b, 0.0f, 1.0f);
+        B[j * s_w + i] = clamp(r, 0.0f, 65535.0f);
+        R[j * s_w + i] = clamp(b, 0.0f, 65535.0f);
     }
 }
 
-inline void calculateRedBlueOnRedBlueCh(local const float * bayer, int pattern,
-    local float * mask,
-    local float * R,local  float * B, int j, int i,
+inline void calculateRedBlueOnRedBlueCh(local const ushort * bayer, int pattern,
+    local ushort * mask,
+    local ushort * R,local  ushort * B, int j, int i,
     int s_w)
 {
     //g = G.at<uint8_t>(j, i);
@@ -170,7 +170,7 @@ inline void calculateRedBlueOnRedBlueCh(local const float * bayer, int pattern,
             r = b + (R[(j - 1)*s_w + i] + R[(j + 1)*s_w + i]) / 2.f -
                 (B[(j - 1)*s_w + i] + B[(j + 1)*s_w + i]) / 2.f;
         }
-        R[j * s_w + i] = clamp(r, 0.0f, 1.0f);
+        R[j * s_w + i] = clamp(r, 0.0f, 65535.0f);
         B[j * s_w + i] = b;
 
     }
@@ -188,11 +188,11 @@ inline void calculateRedBlueOnRedBlueCh(local const float * bayer, int pattern,
                 (R[(j - 1)*s_w + i] + R[(j + 1)*s_w + i]) / 2.f;
         }
         R[j * s_w + i] = r;
-        B[j * s_w + i] = clamp(b, 0.0f, 1.0f);
+        B[j * s_w + i] = clamp(b, 0.0f, 65535.0f);
     }
 }
 #define THREADS_PER_BLOCK 16
-inline void loadDataFromBuffer(local float * bayer, global const uint16_t * bayer_in,
+inline void loadDataFromBuffer(local ushort * bayer, global const uint16_t * bayer_in,
     const int jj, const int ii, const int w, const int h, const int s_w)
 {
     //if (threadIdx.x < 5)
@@ -202,26 +202,26 @@ inline void loadDataFromBuffer(local float * bayer, global const uint16_t * baye
 
     if (jj >= 4 && ii >= 4 && (jj - 4) < h && (ii - 4) < w) // loading 16 x 16 uper left coorner
     {
-        bayer[loc_id_x + loc_id_y * (s_w)] = bayer_in[(jj - 4) * w + (ii - 4)] / 65535.0f;
+        bayer[loc_id_x + loc_id_y * (s_w)] = bayer_in[(jj - 4) * w + (ii - 4)];
     }
     if (loc_id_x < 8 && jj >= 4 && (jj - 4) < h && (ii - 4 + THREADS_PER_BLOCK) < w) // loading 16 * 8 upper right corner
     {
-        bayer[(loc_id_x + THREADS_PER_BLOCK) + loc_id_y * (s_w)] = bayer_in[(jj - 4) * w + (ii - 4 + THREADS_PER_BLOCK)] / 65535.0f;
+        bayer[(loc_id_x + THREADS_PER_BLOCK) + loc_id_y * (s_w)] = bayer_in[(jj - 4) * w + (ii - 4 + THREADS_PER_BLOCK)];
     }
     if (loc_id_y < 8 && ii >= 4 && (ii - 4) < w && (jj - 4 + THREADS_PER_BLOCK) < h) // loading 8 * 16 lower left corner
     {
-        bayer[loc_id_x + (loc_id_y + THREADS_PER_BLOCK) * (s_w)] = bayer_in[(jj - 4 + THREADS_PER_BLOCK) * w + (ii - 4)] / 65535.0f;
+        bayer[loc_id_x + (loc_id_y + THREADS_PER_BLOCK) * (s_w)] = bayer_in[(jj - 4 + THREADS_PER_BLOCK) * w + (ii - 4)];
     }
     if (loc_id_x < 8 && loc_id_y < 8 && (jj - 4 + THREADS_PER_BLOCK) < h && (ii - 4 + THREADS_PER_BLOCK) < w) // loading 8 * 8 lower right corner
     {
-        bayer[(loc_id_x + THREADS_PER_BLOCK) + (loc_id_y + THREADS_PER_BLOCK) * (s_w)] = bayer_in[(jj - 4 + THREADS_PER_BLOCK) * w + (ii - 4 + THREADS_PER_BLOCK)] / 65535.0f;
+        bayer[(loc_id_x + THREADS_PER_BLOCK) + (loc_id_y + THREADS_PER_BLOCK) * (s_w)] = bayer_in[(jj - 4 + THREADS_PER_BLOCK) * w + (ii - 4 + THREADS_PER_BLOCK)];
     }
     barrier(CLK_LOCAL_MEM_FENCE);
 
 }
 
 #define THREADS_PER_BLOCK 16
-inline void loadDataFromImage(local float * bayer, read_only image2d_t bayer_in,
+inline void loadDataFromImage(local ushort * bayer, read_only image2d_t bayer_in,
     const int jj, const int ii, const int w, const int h, const int s_w)
 {
     //if (threadIdx.x < 5)
@@ -233,22 +233,22 @@ inline void loadDataFromImage(local float * bayer, read_only image2d_t bayer_in,
     {
         //bayer[loc_id_x + loc_id_y * (s_w)] = bayer_in[(jj - 4) * w + (ii - 4)];
         bayer[loc_id_x + loc_id_y * (s_w)] = 
-        read_imagef(bayer_in, (int2)(ii - 4, jj -4)).x;
+        read_imagef(bayer_in, (int2)(ii - 4, jj -4)).x * 65535.0f;
     }
     if (loc_id_x < 8 && jj >= 4 && (jj - 4) < h && (ii - 4 + THREADS_PER_BLOCK) < w) // loading 16 * 8 upper right corner
     {
         bayer[(loc_id_x + THREADS_PER_BLOCK) + loc_id_y * (s_w)] = 
-        read_imagef(bayer_in, (int2)(ii - 4 + THREADS_PER_BLOCK, jj - 4)).x;
+        read_imagef(bayer_in, (int2)(ii - 4 + THREADS_PER_BLOCK, jj - 4)).x * 65535.0f;
     }
     if (loc_id_y < 8 && ii >= 4 && (ii - 4) < w && (jj - 4 + THREADS_PER_BLOCK) < h) // loading 8 * 16 lower left corner
     {
         bayer[loc_id_x + (loc_id_y + THREADS_PER_BLOCK) * (s_w)] = 
-        read_imagef(bayer_in, (int2)(ii - 4, jj - 4 + THREADS_PER_BLOCK)).x;
+        read_imagef(bayer_in, (int2)(ii - 4, jj - 4 + THREADS_PER_BLOCK)).x * 65535.0f;
     }
     if (loc_id_x < 8 && loc_id_y < 8 && (jj - 4 + THREADS_PER_BLOCK) < h && (ii - 4 + THREADS_PER_BLOCK) < w) // loading 8 * 8 lower right corner
     {
         bayer[(loc_id_x + THREADS_PER_BLOCK) + (loc_id_y + THREADS_PER_BLOCK) * (s_w)] = 
-        read_imagef(bayer_in, (int2)(ii - 4 + THREADS_PER_BLOCK, jj - 4 + THREADS_PER_BLOCK)).x;
+        read_imagef(bayer_in, (int2)(ii - 4 + THREADS_PER_BLOCK, jj - 4 + THREADS_PER_BLOCK)).x * 65535.0f;
     }
     barrier(CLK_LOCAL_MEM_FENCE);
 
@@ -256,9 +256,9 @@ inline void loadDataFromImage(local float * bayer, read_only image2d_t bayer_in,
 
 
 inline void
-demosaic_dfpd(local const float * bayer, int bayer_pattern,
-    local float * R, local float * B, local float * G_v, local float * G_h,
-    local float * D_v, local float * D_h, int w, int h, int s_w)
+demosaic_dfpd(local const ushort * bayer, int bayer_pattern,
+    local ushort * R, local ushort * B, local ushort * G_v, local ushort * G_h,
+    local ushort * D_v, local ushort * D_h, int w, int h, int s_w)
 {
 
     int i = get_local_id(0) + 2;
@@ -578,13 +578,13 @@ kernel void dfpd_demosaic_image_image_avalue_kernel(
     //if (ii == 0 && jj == 0)
     //    printf(" %d %d %d\n", bayer_pattern, w, h);
     
-    local float bayer[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
-    local float G_h[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
-    local float D_h[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
-    local float D_v[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
-    local float G_v[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
-    local float R[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
-    local float B[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
+    local ushort bayer[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
+    local ushort G_h[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
+    local ushort D_h[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
+    local ushort D_v[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
+    local ushort G_v[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
+    local ushort R[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
+    local ushort B[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
 
     const int s_w = THREADS_PER_BLOCK + 8;
 
@@ -601,9 +601,9 @@ kernel void dfpd_demosaic_image_image_avalue_kernel(
     if (jj < h && ii < w)
     {
         float4 rgb = (float4)(
-            clamp(T_RGB_cam[0] * R[i + j * s_w] + T_RGB_cam[1] * G_v[i + j * s_w] + T_RGB_cam[2] * B[i + j * s_w], 0.0f, 1.0f),
-            clamp(T_RGB_cam[3] * R[i + j * s_w] + T_RGB_cam[4] * G_v[i + j * s_w] + T_RGB_cam[5] * B[i + j * s_w], 0.0f, 1.0f),
-            clamp(T_RGB_cam[6] * R[i + j * s_w] + T_RGB_cam[7] * G_v[i + j * s_w] + T_RGB_cam[8] * B[i + j * s_w], 0.0f, 1.0f),
+            clamp((T_RGB_cam[0] * R[i + j * s_w] + T_RGB_cam[1] * G_v[i + j * s_w] + T_RGB_cam[2] * B[i + j * s_w]) / 65535.0f, 0.0f, 1.0f),
+            clamp((T_RGB_cam[3] * R[i + j * s_w] + T_RGB_cam[4] * G_v[i + j * s_w] + T_RGB_cam[5] * B[i + j * s_w]) / 65535.0f, 0.0f, 1.0f),
+            clamp((T_RGB_cam[6] * R[i + j * s_w] + T_RGB_cam[7] * G_v[i + j * s_w] + T_RGB_cam[8] * B[i + j * s_w]) / 65535.0f, 0.0f, 1.0f),
             1.0f);
 
 
@@ -630,13 +630,14 @@ kernel void dfpd_demosaic_image_image_avalue_kernel(
         rgb.z = read_imagef(tone_mapping_table, samplerA, rgb.z * (table_size - 1.0f) + 0.5f).x;
 
 
-
+        //final conversion
         rgb = (float4)(
             clamp(T_Final_RGB[0] * rgb.x + T_Final_RGB[1] * rgb.y + T_Final_RGB[2] * rgb.z, 0.0f, 1.0f),
             clamp(T_Final_RGB[3] * rgb.x + T_Final_RGB[4] * rgb.y + T_Final_RGB[5] * rgb.z, 0.0f, 1.0f),
             clamp(T_Final_RGB[6] * rgb.x + T_Final_RGB[7] * rgb.y + T_Final_RGB[8] * rgb.z, 0.0f, 1.0f),
             1.0f);
 
+        //apply srgb gamma
         write_imagef(rgb_out,
             (int2)(ii, jj) ,
             (float4)(
