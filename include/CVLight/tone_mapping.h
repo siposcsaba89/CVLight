@@ -1,0 +1,32 @@
+#pragma once
+
+#include <Eigen/Dense>
+#include <memory>
+#include <napalm/napalm.h>
+#include "CVLight/raw.h"
+namespace cvl
+{
+    class ToneMapping
+    {
+    public:
+        ToneMapping(napalm::Context & ctx);
+        ToneMapping(const ToneMapping &) = delete;
+        ToneMapping & operator =(const ToneMapping &) = delete;
+        ~ToneMapping();
+        /// do tone mapping correction
+        void operator()(
+            const napalm::Img * pro_photo_RGB, /// pro photo hsv corrected RGB
+            napalm::Img * sRGB_out, /// sRGB output
+            float tone_exposure,
+            napalm::Img * d_tone_mapping_table,
+            //int32_t tone_mapping_table_size,
+            //final rgb params
+            napalm::Buffer * d_Final_RGB,
+            int32_t device_queue_id = 0);
+
+    private:
+        class Private;
+        std::unique_ptr<Private> m_private;
+        napalm::Context & m_ctx;
+    };
+}

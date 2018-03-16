@@ -22,18 +22,12 @@ namespace cvl
         napalm::Buffer * d_RGB_cam,
         //sat correction params
         napalm::Img * d_hue_sat_map_corr,
-        int32_t hue_divisions,
-        int32_t sat_divisions,
-        int32_t val_divisions,
         //exposure params
         float white,
         float black,
         float min_black,
         //look table params
         napalm::Img * d_look_table,
-        int32_t look_hue_divisions,
-        int32_t look_sat_divisions,
-        int32_t look_val_divisions,
         //tone mapping params
         float tone_exposure,
         napalm::Img * d_tone_mapping_table,

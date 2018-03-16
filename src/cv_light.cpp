@@ -163,23 +163,5 @@ void linerize(napalm::Context * ctx, const napalm::Img * input,
             linearize_info.active_area.w, linearize_info.active_area.h);
     }
 }
-void linerize(napalm::Context * ctx, const napalm::Img * input, napalm::Img * output,
-    napalm::Buffer * lut, int32_t lut_size, const LinearizationInfo & linearize_info)
-{
-    float black_level = linearize_info.black_delta_h + linearize_info.black_delta_v +
-        linearize_info.black_level;
-    float scale = 1.0f / (linearize_info.white_level - black_level);
-
-    black_level *= scale;
-
-    scale *= 65535;
-
-    napalm::gen::linearize linearize(*napalm::ProgramStore::create(ctx));
-    int32_t w = linearize_info.active_area.w;
-    int32_t h = linearize_info.active_area.h;
-    const int loc_size_x = 16;
-    const int loc_size_y = 16;
-   
-}
 }
 

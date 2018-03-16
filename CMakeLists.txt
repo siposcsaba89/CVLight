@@ -17,6 +17,9 @@ set(PUBLIC_HDRS
     include/CVLight/color_temperature.h
     include/CVLight/utils.h
     include/CVLight/raw.h
+    include/CVLight/rgb_linearize.h
+    include/CVLight/hue_sat_map_correction.h
+    include/CVLight/tone_mapping.h
 )
 
 set(SRCS 
@@ -24,6 +27,9 @@ set(SRCS
     src/color_temperature.cpp
     src/utils.cpp
     src/raw.cpp
+    src/rgb_linearize.cpp
+    src/hue_sat_map_correction.cpp
+    src/tone_mapping.cpp
 )
 
 find_package(Eigen3 REQUIRED CONFIG)
@@ -35,6 +41,7 @@ set (PROGRAMS
     src/kernels/linearize.cl
     src/kernels/histogram.cl
     src/kernels/hsv_map_correct.cl
+    src/kernels/tone_mapping.cl
 )
 option(EMBED_PROGRAM_FILES "Embed kernels into the library" FALSE)
 set(COMPILE_IN_BUILD_TYPE_IF_POSSIBLE FALSE)

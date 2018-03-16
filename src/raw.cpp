@@ -393,69 +393,70 @@ namespace cvl
         Eigen::Matrix3f  T_ProPhotoRGB_PCS = cvl::T_Matrix_PCS(T_ProPhotoRGB_PCS_matrix);
         T_RGB_Cam = T_ProPhotoRGB_PCS * T_PCS_Cam;
 
-
-        if (alpha >= 1.0)
+        if (!cam_profile.hue_sat_map.empty())
         {
-            hue_sat_map_I = cam_profile.hue_sat_map[0];
-        }
-        else if (alpha <= 0.0)
-        {
-            hue_sat_map_I = cam_profile.hue_sat_map[1];
-        }
-        else // Both maps must be valid if we are using both.
-        {
-            auto & m1 = cam_profile.hue_sat_map[0];
-            auto & m2 = cam_profile.hue_sat_map[1];
-
-            if (m1.hue_divisions != m2.hue_divisions ||
-                m1.sat_divisions != m2.sat_divisions ||
-                m1.val_divisions != m2.val_divisions)
+            if (alpha >= 1.0)
             {
+                hue_sat_map_I = cam_profile.hue_sat_map[0];
+            }
+            else if (alpha <= 0.0)
+            {
+                hue_sat_map_I = cam_profile.hue_sat_map[1];
+            }
+            else // Both maps must be valid if we are using both.
+            {
+                auto & m1 = cam_profile.hue_sat_map[0];
+                auto & m2 = cam_profile.hue_sat_map[1];
 
-                assert("map1 and map2 have different sizes");
-                std::runtime_error("map1 and map2 have different sizes");
+                if (m1.hue_divisions != m2.hue_divisions ||
+                    m1.sat_divisions != m2.sat_divisions ||
+                    m1.val_divisions != m2.val_divisions)
+                {
+
+                    assert("map1 and map2 have different sizes");
+                    std::runtime_error("map1 and map2 have different sizes");
+
+                }
+
+                if (m1.sat_divisions != hue_sat_map_I.sat_divisions ||
+                    m1.hue_divisions != hue_sat_map_I.hue_divisions ||
+                    m1.val_divisions != hue_sat_map_I.val_divisions)
+                {
+                    hue_sat_map_I = m1;
+                }
+                float w1 = (float)alpha;
+                float w2 = 1.0f - w1;
+
+                size_t count = m1.deltas.size();
+
+                for (size_t i = 0; i < count; ++i)
+                {
+                    hue_sat_map_I.deltas[i].hue_shift =
+                        w1 * m1.deltas[i].hue_shift +
+                        w2 * m2.deltas[i].hue_shift;
+
+                    hue_sat_map_I.deltas[i].sat_scale =
+                        w1 * m1.deltas[i].sat_scale +
+                        w2 * m2.deltas[i].sat_scale;
+
+                    hue_sat_map_I.deltas[i].val_scale =
+                        w1 * m1.deltas[i].val_scale +
+                        w2 * m2.deltas[i].val_scale;
+                }
 
             }
 
-            if (m1.sat_divisions != hue_sat_map_I.sat_divisions ||
-                m1.hue_divisions != hue_sat_map_I.hue_divisions ||
-                m1.val_divisions != hue_sat_map_I.val_divisions)
+            if (!d_hue_sat_map_correction ||
+                d_hue_sat_map_correction->img_size.x != hue_sat_map_I.sat_divisions ||
+                d_hue_sat_map_correction->img_size.y != hue_sat_map_I.hue_divisions ||
+                d_hue_sat_map_correction->img_size.z != hue_sat_map_I.val_divisions)
             {
-                hue_sat_map_I = m1;
+                d_hue_sat_map_correction.reset(ctx.createImg(
+                    napalm::ImgFormat(napalm::IMG_CHANNEL_FORMAT_RGBA, napalm::DATA_TYPE_FLOAT),
+                    napalm::ImgRegion(hue_sat_map_I.sat_divisions, hue_sat_map_I.hue_divisions, hue_sat_map_I.val_divisions)));
             }
-            float w1 = (float)alpha;
-            float w2 = 1.0f - w1;
-
-            size_t count = m1.deltas.size();
-
-            for (size_t i = 0; i < count; ++i)
-            {
-                hue_sat_map_I.deltas[i].hue_shift = 
-                    w1 * m1.deltas[i].hue_shift +
-                    w2 * m2.deltas[i].hue_shift;
-
-                hue_sat_map_I.deltas[i].sat_scale = 
-                    w1 * m1.deltas[i].sat_scale +
-                    w2 * m2.deltas[i].sat_scale;
-
-                hue_sat_map_I.deltas[i].val_scale = 
-                    w1 * m1.deltas[i].val_scale +
-                    w2 * m2.deltas[i].val_scale;
-            }
-
+            d_hue_sat_map_correction->write(hue_sat_map_I.deltas.data(), false);
         }
-
-        if (!d_hue_sat_map_correction ||
-            d_hue_sat_map_correction->img_size.x != hue_sat_map_I.sat_divisions ||
-            d_hue_sat_map_correction->img_size.y != hue_sat_map_I.hue_divisions ||
-            d_hue_sat_map_correction->img_size.z != hue_sat_map_I.val_divisions)
-        {
-            d_hue_sat_map_correction.reset(ctx.createImg(
-                napalm::ImgFormat(napalm::IMG_CHANNEL_FORMAT_RGBA, napalm::DATA_TYPE_FLOAT),
-                napalm::ImgRegion(hue_sat_map_I.sat_divisions, hue_sat_map_I.hue_divisions, hue_sat_map_I.val_divisions)));
-        }
-        d_hue_sat_map_correction->write(hue_sat_map_I.deltas.data(), false);
-
         if (cam_profile.look_table && cam_profile.id != user_prof_id)
         {
             auto & lt = cam_profile.look_table;
