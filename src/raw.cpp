@@ -452,7 +452,7 @@ namespace cvl
                 d_hue_sat_map_correction->img_size.z != hue_sat_map_I.val_divisions)
             {
                 d_hue_sat_map_correction.reset(ctx.createImg(
-                    napalm::ImgFormat(napalm::IMG_CHANNEL_FORMAT_RGBA, napalm::DATA_TYPE_FLOAT),
+                    napalm::ImgFormat(napalm::IMG_CHANNEL_FORMAT_RGBA, napalm::DATA_TYPE_FLOAT, napalm::IMAGE_TYPE_IMAGE3D),
                     napalm::ImgRegion(hue_sat_map_I.sat_divisions, hue_sat_map_I.hue_divisions, hue_sat_map_I.val_divisions)));
             }
             d_hue_sat_map_correction->write(hue_sat_map_I.deltas.data(), false);
@@ -466,7 +466,7 @@ namespace cvl
                 d_look_table->img_size.z != lt->val_divisions)
             {
                 d_look_table.reset(ctx.createImg(
-                    napalm::ImgFormat(napalm::IMG_CHANNEL_FORMAT_RGBA, napalm::DATA_TYPE_FLOAT),
+                    napalm::ImgFormat(napalm::IMG_CHANNEL_FORMAT_RGBA, napalm::DATA_TYPE_FLOAT, napalm::IMAGE_TYPE_IMAGE3D),
                     napalm::ImgRegion(lt->sat_divisions, lt->hue_divisions, lt->val_divisions)));
             }
             d_look_table->write(lt->deltas.data());
@@ -487,11 +487,11 @@ namespace cvl
         if (!d_tone_mapping_table)
         {
             d_tone_mapping_table.reset(ctx.createImg(
-                napalm::ImgFormat(napalm::IMG_CHANNEL_FORMAT_INTENSITY, napalm::DATA_TYPE_FLOAT),
+                napalm::ImgFormat(napalm::IMG_CHANNEL_FORMAT_INTENSITY, napalm::DATA_TYPE_FLOAT, napalm::IMAGE_TYPE_IMAGE1D),
                 napalm::ImgRegion(tone_table.width)));
 
             memcpy(tone_table.data(), default_tone_curv_table, tone_table.width * sizeof(float));
-            d_tone_mapping_table->write(tone_table.data());
+            d_tone_mapping_table->write(tone_table.data(), true);
         }
 
         T_Final_RGB = cvl::T_Matrix_PCS(T_sRGB_PCS_matrix) * T_ProPhotoRGB_PCS.inverse();

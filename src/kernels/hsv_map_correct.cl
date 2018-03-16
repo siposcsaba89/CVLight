@@ -146,12 +146,12 @@ void hue_sat_correction_kernel(
     float black,
     float min_black,
     //look table params
-    read_only image3d_t look_table
-    )
+    read_only image3d_t look_table)
 {
     int i = get_global_id(0);
     int j = get_global_id(1);
-
+    int2 img_dim = get_image_dim(img);
+    if (i < img_dim.x && j < img_dim.y)
     {
         float4 rgb = read_imagef(img, (int2)(i, j));
         rgb = (float4)(
@@ -167,15 +167,13 @@ void hue_sat_correction_kernel(
         rgb.x = exposureRamp(rgb.x, white, black, min_black);
         rgb.y = exposureRamp(rgb.y, white, black, min_black);
         rgb.z = exposureRamp(rgb.z, white, black, min_black);
-
+    
         //look table
         rgb = hue_sat_correction(look_table, rgb);
-
+        rgb.w = 1.0f;
         write_imagef(img_out, (int2)(i, j), clamp(rgb, 0.0f, 1.0f));
     }
-    
 }
-
 
 kernel
 void hue_sat_map_lt_kernel(
@@ -193,6 +191,8 @@ void hue_sat_map_lt_kernel(
     int i = get_global_id(0);
     int j = get_global_id(1);
 
+    int2 img_dim = get_image_dim(img);
+    if (i < img_dim.x && j < img_dim.y)
     {
         float4 rgb = read_imagef(img, (int2)(i, j));
         rgb = (float4)(
@@ -229,6 +229,8 @@ void hue_sat_map_kernel(
     int i = get_global_id(0);
     int j = get_global_id(1);
 
+    int2 img_dim = get_image_dim(img);
+    if (i < img_dim.x && j < img_dim.y)
     {
         float4 rgb = read_imagef(img, (int2)(i, j));
         rgb = (float4)(
@@ -265,6 +267,8 @@ void rgb_exposure_ramp_kernel(
     int i = get_global_id(0);
     int j = get_global_id(1);
 
+    int2 img_dim = get_image_dim(img);
+    if (i < img_dim.x && j < img_dim.y)
     {
         float4 rgb = read_imagef(img, (int2)(i, j));
         rgb = (float4)(

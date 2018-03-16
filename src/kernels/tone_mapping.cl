@@ -41,9 +41,10 @@ void tone_mapping_kernel_sRGB(
     int i = get_global_id(0);
     int j = get_global_id(1);
 
+    int2 img_dim = get_image_dim(img);
+    if (i < img_dim.x && j < img_dim.y)
     {
         float4 rgb = read_imagef(img, (int2)(i, j));
-
         //tone mapping
         const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
             CLK_ADDRESS_CLAMP_TO_EDGE |
