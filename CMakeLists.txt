@@ -14,10 +14,16 @@ endif()
 
 set(PUBLIC_HDRS
     include/CVLight/cv_light.h
+    include/CVLight/color_temperature.h
+    include/CVLight/utils.h
+    include/CVLight/raw.h
 )
 
 set(SRCS 
     src/cv_light.cpp
+    src/color_temperature.cpp
+    src/utils.cpp
+    src/raw.cpp
 )
 
 find_package(Eigen3 REQUIRED CONFIG)
