@@ -2,7 +2,7 @@
 
 inline float GammaCompress_sRGB(float x)
 {
-    if (x <= 0.0031308)
+    if (x <= 0.0031308f)
         return x * 12.92f;
     else
         return 1.055f * pow(x, 1.0f / 2.4f) - 0.055f;
