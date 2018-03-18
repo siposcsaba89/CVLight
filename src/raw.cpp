@@ -480,22 +480,29 @@ namespace cvl
         black = std::min(black, 0.99f * white);
 
         //tonecurv
-        TableF tone_table;
-        tone_table.width = int(sizeof(default_tone_curv_table) / sizeof(float));
-        tone_table.table_data.resize(tone_table.width);
-        tone_table.height = 1;
         if (!d_tone_mapping_table)
         {
-            d_tone_mapping_table.reset(ctx.createImg(
-                napalm::ImgFormat(napalm::IMG_CHANNEL_FORMAT_INTENSITY, napalm::DATA_TYPE_FLOAT, napalm::IMAGE_TYPE_IMAGE1D),
-                napalm::ImgRegion(tone_table.width)));
-
+            tone_table.width = int(sizeof(default_tone_curv_table) / sizeof(float));
+            tone_table.table_data.resize(tone_table.width);
+            tone_table.height = 1;
             memcpy(tone_table.data(), default_tone_curv_table, tone_table.width * sizeof(float));
-            d_tone_mapping_table->write(tone_table.data(), true);
+            updateToneTable(ctx, tone_table);
         }
 
         T_Final_RGB = cvl::T_Matrix_PCS(T_sRGB_PCS_matrix) * T_ProPhotoRGB_PCS.inverse();
 
         user_prof_id = cam_profile.id;
+    }
+    void UserCameraProfile::updateToneTable(
+        napalm::Context & ctx,
+        const TableF & tone_table)
+    {
+        if (!d_tone_mapping_table || d_tone_mapping_table->img_size.x != tone_table.width)
+        {
+            d_tone_mapping_table.reset(ctx.createImg(
+                napalm::ImgFormat(napalm::IMG_CHANNEL_FORMAT_INTENSITY, napalm::DATA_TYPE_FLOAT, napalm::IMAGE_TYPE_IMAGE1D),
+                napalm::ImgRegion(tone_table.width)));
+        }
+        d_tone_mapping_table->write(tone_table.data(), true);
     }
 }

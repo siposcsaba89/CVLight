@@ -136,6 +136,8 @@ namespace cvl
             const ColorTemperature & color_temp = ColorTemperature(D50_white_xy),
             float exposure = 0.0f, float shadows = 5.0f);
 
+        void updateToneTable(napalm::Context & ctx, const TableF & tone_table);
+
         float exposure; /// param
         float shadows; /// params
         
@@ -168,7 +170,7 @@ namespace cvl
         std::shared_ptr<napalm::Img> d_look_table;
 
         int32_t user_prof_id = -1;
-
+        TableF tone_table;
     };
 
 }
