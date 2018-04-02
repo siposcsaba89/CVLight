@@ -16,6 +16,7 @@ set(PUBLIC_HDRS
     include/CVLight/cv_light.h
     include/CVLight/color_temperature.h
     include/CVLight/utils.h
+    include/CVLight/file_utils.h
     include/CVLight/raw.h
     include/CVLight/rgb_linearize.h
     include/CVLight/hue_sat_map_correction.h
@@ -26,6 +27,7 @@ set(SRCS
     src/cv_light.cpp
     src/color_temperature.cpp
     src/utils.cpp
+    src/file_utils.cpp
     src/raw.cpp
     src/rgb_linearize.cpp
     src/hue_sat_map_correction.cpp
@@ -33,6 +35,13 @@ set(SRCS
 )
 
 find_package(Eigen3 REQUIRED CONFIG)
+
+
+set(Boost_USE_STATIC_LIBS        OFF) # only find static libs
+set(Boost_USE_MULTITHREADED      ON)
+set(Boost_USE_STATIC_RUNTIME    OFF)
+find_package(Boost REQUIRED COMPONENTS
+             filesystem regex)
 
 add_library(${PROJECT_NAME} ${PUBLIC_HDRS} ${SRCS})
 set (PROGRAMS 
@@ -69,7 +78,7 @@ endif()
 source_group("CVLight" FILES ${PUBLIC_HDRS})
 source_group("src" FILES ${SRCS})
 
-target_link_libraries(${PROJECT_NAME} PUBLIC ::napalm Eigen3::Eigen)
+target_link_libraries(${PROJECT_NAME} PUBLIC ::napalm Eigen3::Eigen Boost::filesystem Boost::disable_autolinking Boost::dynamic_linking Boost::regex)
 
 include(GenerateExportHeader)
 generate_export_header(${PROJECT_NAME} EXPORT_FILE_NAME ${CMAKE_BINARY_DIR}/gen/${PROJECT_NAME}/${PROJECT_NAME}_export.h)
@@ -109,6 +118,20 @@ if (BUILD_EXAMPLES)
     add_subdirectory(samples/tests)
 endif()
     
+if (BUILD_TESTING)
+    find_package(Boost REQUIRED COMPONENTS unit_test_framework)
+    add_executable(test_file_utils tests/test_file_utils.cpp)
+    set_target_properties(test_file_utils PROPERTIES DEBUG_POSTFIX _d)
+    set_target_properties(test_file_utils PROPERTIES FOLDER tests)
+    if (MSVC)
+        target_compile_options(test_file_utils PRIVATE "/MP")
+    endif()
+    install(TARGETS test_file_utils DESTINATION bin/tests/CVLight)
+    target_link_libraries(test_file_utils PRIVATE ::${PROJECT_NAME} Boost::unit_test_framework)
+    #include(CTest)
+    enable_testing()
+    add_test(NAME test_file_utils COMMAND test_file_utils)
+endif()
 # uninstall target
 if(NOT TARGET uninstall)
     configure_file(

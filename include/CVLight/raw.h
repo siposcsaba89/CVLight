@@ -108,7 +108,7 @@ namespace cvl
         std::shared_ptr<HueSatMap> look_table;
         float total_baseline_exposure;
 
-        const int32_t id = -1;
+        int32_t id = -1;
 
         static int32_t id_counter;
     };
