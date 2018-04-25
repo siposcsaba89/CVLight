@@ -455,7 +455,7 @@ namespace cvl
                     napalm::ImgFormat(napalm::IMG_CHANNEL_FORMAT_RGBA, napalm::DATA_TYPE_FLOAT, napalm::IMAGE_TYPE_IMAGE3D),
                     napalm::ImgRegion(hue_sat_map_I.sat_divisions, hue_sat_map_I.hue_divisions, hue_sat_map_I.val_divisions)));
             }
-            d_hue_sat_map_correction->write(hue_sat_map_I.deltas.data(), false);
+            d_hue_sat_map_correction->write(hue_sat_map_I.deltas.data(), napalm::SYNC_MODE_ASYNC);
         }
         if (cam_profile.look_table && cam_profile.id != user_prof_id)
         {
@@ -503,6 +503,6 @@ namespace cvl
                 napalm::ImgFormat(napalm::IMG_CHANNEL_FORMAT_INTENSITY, napalm::DATA_TYPE_FLOAT, napalm::IMAGE_TYPE_IMAGE1D),
                 napalm::ImgRegion(tone_table.width)));
         }
-        d_tone_mapping_table->write(tone_table.data(), true);
+        d_tone_mapping_table->write(tone_table.data(), napalm::SYNC_MODE_ASYNC);
     }
 }

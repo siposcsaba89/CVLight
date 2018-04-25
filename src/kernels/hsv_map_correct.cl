@@ -133,12 +133,23 @@ inline float exposureRamp(float x, const float white, const float black, const f
     return q_scale * y * y;
 }
 
+
+inline float2 convertToPreview(const global float * d_T_Sensor_Preview,
+    int x, int y)
+{
+    float2 ret;
+    ret.x = d_T_Sensor_Preview[0] * x + d_T_Sensor_Preview[1] * y + d_T_Sensor_Preview[2] + 0.5f;
+    ret.y = d_T_Sensor_Preview[3] * x + d_T_Sensor_Preview[4] * y + d_T_Sensor_Preview[5] + 0.5f;
+    return ret;
+}
+
 kernel
 void hue_sat_correction_kernel(
     read_only image2d_t img,
     write_only image2d_t img_out,
     //camera linear rgb to adobe pro rgb matrix
     global const float * T_RGB_cam,
+    global const float * d_T_Sensor_Preview,
     //hue sat map params
     read_only image3d_t hue_sat_map,
     //exposure curve params
@@ -150,10 +161,15 @@ void hue_sat_correction_kernel(
 {
     int i = get_global_id(0);
     int j = get_global_id(1);
+    float2 xy = convertToPreview(d_T_Sensor_Preview, i, j);
+    const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
+        CLK_ADDRESS_CLAMP_TO_EDGE |
+        CLK_FILTER_LINEAR;
+
     int2 img_dim = get_image_dim(img);
     if (i < img_dim.x && j < img_dim.y)
     {
-        float4 rgb = read_imagef(img, (int2)(i, j));
+        float4 rgb = read_imagef(img, samplerA, xy);
         rgb = (float4)(
             clamp((T_RGB_cam[0] * rgb.x + T_RGB_cam[1] * rgb.y + T_RGB_cam[2] * rgb.z), 0.0f, 1.0f),
             clamp((T_RGB_cam[3] * rgb.x + T_RGB_cam[4] * rgb.y + T_RGB_cam[5] * rgb.z), 0.0f, 1.0f),
@@ -181,6 +197,7 @@ void hue_sat_map_lt_kernel(
     write_only image2d_t img_out,
     //camera linear rgb to adobe pro rgb matrix
     global const float * T_RGB_cam,
+    global const float * d_T_Sensor_Preview,
     //exposure curve params
     float white,
     float black,
@@ -190,11 +207,16 @@ void hue_sat_map_lt_kernel(
 {
     int i = get_global_id(0);
     int j = get_global_id(1);
+    float2 xy = convertToPreview(d_T_Sensor_Preview, i, j);
+    const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
+        CLK_ADDRESS_CLAMP_TO_EDGE |
+        CLK_FILTER_LINEAR;
 
     int2 img_dim = get_image_dim(img);
     if (i < img_dim.x && j < img_dim.y)
     {
-        float4 rgb = read_imagef(img, (int2)(i, j));
+        float4 rgb = read_imagef(img, samplerA, xy);
+
         rgb = (float4)(
             clamp((T_RGB_cam[0] * rgb.x + T_RGB_cam[1] * rgb.y + T_RGB_cam[2] * rgb.z), 0.0f, 1.0f),
             clamp((T_RGB_cam[3] * rgb.x + T_RGB_cam[4] * rgb.y + T_RGB_cam[5] * rgb.z), 0.0f, 1.0f),
@@ -219,6 +241,7 @@ void hue_sat_map_kernel(
     write_only image2d_t img_out,
     //camera linear rgb to adobe pro rgb matrix
     global const float * T_RGB_cam,
+    global const float * d_T_Sensor_Preview,
     //hue sat map params
     read_only image3d_t hue_sat_map,
     //exposure curve params
@@ -228,11 +251,15 @@ void hue_sat_map_kernel(
 {
     int i = get_global_id(0);
     int j = get_global_id(1);
+    float2 xy = convertToPreview(d_T_Sensor_Preview, i, j);
+    const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
+        CLK_ADDRESS_CLAMP_TO_EDGE |
+        CLK_FILTER_LINEAR;
 
     int2 img_dim = get_image_dim(img);
     if (i < img_dim.x && j < img_dim.y)
     {
-        float4 rgb = read_imagef(img, (int2)(i, j));
+        float4 rgb = read_imagef(img, samplerA, xy);
         rgb = (float4)(
             clamp((T_RGB_cam[0] * rgb.x + T_RGB_cam[1] * rgb.y + T_RGB_cam[2] * rgb.z), 0.0f, 1.0f),
             clamp((T_RGB_cam[3] * rgb.x + T_RGB_cam[4] * rgb.y + T_RGB_cam[5] * rgb.z), 0.0f, 1.0f),
@@ -258,6 +285,7 @@ void rgb_exposure_ramp_kernel(
     write_only image2d_t img_out,
     //camera linear rgb to adobe pro rgb matrix
     global const float * T_RGB_cam,
+    global const float * d_T_Sensor_Preview,
     //exposure curve params
     float white,
     float black,
@@ -266,11 +294,16 @@ void rgb_exposure_ramp_kernel(
 {
     int i = get_global_id(0);
     int j = get_global_id(1);
+    float2 xy = convertToPreview(d_T_Sensor_Preview, i, j);
+    const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
+        CLK_ADDRESS_CLAMP_TO_EDGE |
+        CLK_FILTER_LINEAR;
 
     int2 img_dim = get_image_dim(img);
     if (i < img_dim.x && j < img_dim.y)
     {
-        float4 rgb = read_imagef(img, (int2)(i, j));
+        float4 rgb = read_imagef(img, samplerA, xy);
+
         rgb = (float4)(
             clamp((T_RGB_cam[0] * rgb.x + T_RGB_cam[1] * rgb.y + T_RGB_cam[2] * rgb.z), 0.0f, 1.0f),
             clamp((T_RGB_cam[3] * rgb.x + T_RGB_cam[4] * rgb.y + T_RGB_cam[5] * rgb.z), 0.0f, 1.0f),

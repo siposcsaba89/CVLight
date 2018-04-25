@@ -6,6 +6,182 @@
 
 namespace cvl
 {
+
+
+std::vector<float> split_spline(const std::vector<Eigen::Vector2f> & data)
+{
+    // This code computes the unique curve such that:
+    //		It is C0, C1, and C2 continuous
+    //		The second derivative is zero at the end points
+
+    int count = (int)data.size();
+
+    assert(count >= 2 && "Too few points");
+
+    int start = 0;
+    int end = count;
+
+    float A = data[start + 1].x() - data[start].x();
+    float B = (data[start + 1].y() - data[start].y()) / A;
+
+    std::vector<float> S;
+    S.resize(count);
+
+    S[start] = B;
+
+    int j;
+
+    // Slopes here are a weighted average of the slopes
+    // to each of the adjcent control points.
+
+    for (j = start + 2; j < end; ++j)
+    {
+
+        float C = data[j].x() - data[j - 1].x();
+        float D = (data[j].y() - data[j - 1].y()) / C;
+
+        S[j - 1] = (B * C + D * A) / (A + C);
+
+        A = C;
+        B = D;
+
+    }
+
+    S[end - 1] = 2.0f * B - S[end - 2];
+    S[start] = 2.0f * S[start] - S[start + 1];
+
+    if ((end - start) > 2)
+    {
+
+        std::vector<float> E;
+        std::vector<float> F;
+        std::vector<float> G;
+
+        E.resize(count);
+        F.resize(count);
+        G.resize(count);
+
+        F[start] = 0.5f;
+        E[end - 1] = 0.5f;
+        G[start] = 0.75f * (S[start] + S[start + 1]);
+        G[end - 1] = 0.75f * (S[end - 2] + S[end - 1]);
+
+        for (j = start + 1; j < end - 1; ++j)
+        {
+
+            A = (data[j + 1].x() - data[j - 1].x()) * 2.0f;
+
+            E[j] = (data[j + 1].x() - data[j].x()) / A;
+            F[j] = (data[j].x() - data[j - 1].x()) / A;
+            G[j] = 1.5f * S[j];
+
+        }
+
+        for (j = start + 1; j < end; ++j)
+        {
+
+            A = 1.0f - F[j - 1] * E[j];
+
+            if (j != end - 1) F[j] /= A;
+
+            G[j] = (G[j] - G[j - 1] * E[j]) / A;
+
+        }
+
+        for (j = end - 2; j >= start; --j)
+            G[j] = G[j] - F[j] * G[j + 1];
+
+        for (j = start; j < end; ++j)
+            S[j] = G[j];
+
+    }
+    return S;
+}
+
+inline float EvaluateSplineSegment(
+    float x,
+    float x0,
+    float y0,
+    float s0,
+    float x1,
+    float y1,
+    float s1)
+{
+
+    float A = x1 - x0;
+
+    float B = (x - x0) / A;
+
+    float C = (x1 - x) / A;
+
+    float D = ((y0 * (2.0f - C + B) + (s0 * A * B)) * (C * C)) +
+        ((y1 * (2.0f - B + C) - (s1 * A * C)) * (B * B));
+
+    return D;
+
+}
+
+float eval_spline_segment(const std::vector<float> & S,
+    const std::vector<Eigen::Vector2f> & data,
+    float x)
+{
+    int count = (int)S.size();
+
+    // Check for off each end of point list.
+
+    if (x <= data[0].x())
+        return data[0].y();
+
+    if (x >= data[count - 1].x())
+        return data[count - 1].y();
+
+    // Binary search for the index.
+
+    int lower = 1;
+    int upper = count - 1;
+
+    while (upper > lower)
+    {
+
+        int mid = (lower + upper) >> 1;
+
+        if (x == data[mid].x())
+        {
+            return data[mid].y();
+        }
+
+        if (x > data[mid].x())
+            lower = mid + 1;
+        else
+            upper = mid;
+
+    }
+
+    assert(upper == lower && "Binary search error in point list");
+
+    int j = lower;
+
+    // X [j - 1] < x <= X [j]
+    // A is the distance between the X [j] and X [j - 1]
+    // B and C describe the fractional distance to either side. B + C = 1.
+
+    // We compute a cubic spline between the two points with slopes
+    // S[j-1] and S[j] at either end. Specifically, we compute the 1-D Bezier
+    // with control values:
+    //
+    //		Y[j-1], Y[j-1] + S[j-1]*A, Y[j]-S[j]*A, Y[j]
+
+    return EvaluateSplineSegment(x,
+        data[j - 1].x(),
+        data[j - 1].y(),
+        S[j - 1],
+        data[j].x(),
+        data[j].y(),
+        S[j]);
+}
+
+
+
     void convolv(napalm::Context * ctx, const napalm::Buffer * input, napalm::Buffer * output,
     int width, int height, int channel_count, 
     const napalm::Buffer * kernel_data, int k_width, int k_height, int stream_idx)
@@ -66,6 +242,44 @@ void convolv(napalm::Context * ctx, const napalm::Img * input, napalm::Img * out
             (h + loc_size_y - 1) / loc_size_y),
             napalm::ImgRegion(loc_size_x, loc_size_y),
             input, output, w, h, kernel_data, k_width, k_height);
+    }
+}
+
+void calculateLookUpTable(
+    const std::vector<Eigen::Vector2f> & control_points,
+    TableF & lut,
+    LUTCurveType lut_type,
+    int width,
+    int height)
+{
+    auto tmp = control_points;
+    std::sort(tmp.begin(), tmp.end(), [](const Eigen::Vector2f & v1,
+        const Eigen::Vector2f & v2) -> bool {return v1.x() < v2.x(); });
+
+    switch (lut_type)
+    {
+    case cvl::LUT_CURVE_TYPE_SPLINE:
+    {
+        std::vector<float> poly = split_spline(tmp);
+        lut.height = height;
+        lut.width = width;
+        lut.table_data.resize(lut.width);
+        for (size_t i = 0; i < lut.width; ++i)
+        {
+            float v = i / 1024.0f;
+            lut.table_data[i] = eval_spline_segment(poly, tmp, v);
+
+        }
+        break;
+    }
+    case cvl::LUT_CURVE_TYPE_LINEAR:
+        assert(false && "not yet implemented!");
+        std::runtime_error("not yet implemented");
+        break;
+    default:
+        assert(false && "unknown LUTCurveType");
+        std::runtime_error("unknown LUTCurveType");
+        break;
     }
 }
 
