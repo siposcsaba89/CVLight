@@ -137,9 +137,6 @@ namespace cvl
             float exposure = 0.0f, float shadows = 5.0f);
 
         void updateToneTable(napalm::Context & ctx, const TableF & tone_table);
-
-        float exposure; /// param
-        float shadows; /// params
         
         ///calculated values
         Eigen::Matrix3f T_CM_I; /// interpolated color matrix
@@ -157,7 +154,7 @@ namespace cvl
         Eigen::Matrix3f T_RGB_Cam;
         Eigen::Matrix3f T_Final_RGB;
 
-        float calc_exposure; /// param
+        float calc_exposure;
         float white;
         float black;
 

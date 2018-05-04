@@ -8,6 +8,7 @@
 
 namespace cvl
 {
+
     void convolv(napalm::Context * ctx, const napalm::Buffer * input, napalm::Buffer * output,
         int width, int height, int channel_count,
         const napalm::Buffer * kernel_data, int k_width, int k_height, int stream_idx = 0);
@@ -18,6 +19,16 @@ namespace cvl
     {
         LUT_CURVE_TYPE_SPLINE = 0,
         LUT_CURVE_TYPE_LINEAR = 1
+    };
+
+    struct ColorParameters
+    {
+        std::vector<Eigen::Vector2f> tone_control_points;
+        float color_temperature = 5500.0f;
+        float color_tint = 2.7f;
+        float exposure = 0.0f;
+        float shadows = 5.0f;
+        cvl::LUTCurveType lut_curve_type = LUT_CURVE_TYPE_SPLINE;
     };
 
     void calculateLookUpTable(
