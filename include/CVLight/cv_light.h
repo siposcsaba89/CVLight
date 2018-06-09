@@ -28,6 +28,8 @@ namespace cvl
         float color_tint = 2.7f;
         float exposure = 0.0f;
         float shadows = 5.0f;
+        float gain = 0.005f;
+        float shadow_scale = 0.0f;
         cvl::LUTCurveType lut_curve_type = LUT_CURVE_TYPE_SPLINE;
     };
 
