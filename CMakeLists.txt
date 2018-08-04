@@ -8,6 +8,12 @@ set(CMAKE_CXX_STANDARD 11)
 set(CMAKE_CXX_STANDARD_REQUIRED TRUE)
 
 option(BUILD_EXAMPLES "Build cv examples" ON)
+
+if (NOT TARGET ::plutils)
+    find_package(plutils REQUIRED)
+endif()
+
+
 if (NOT TARGET ::napalm)
     find_package(napalm REQUIRED)
 endif()
@@ -16,7 +22,6 @@ set(PUBLIC_HDRS
     include/CVLight/cv_light.h
     include/CVLight/color_temperature.h
     include/CVLight/utils.h
-    include/CVLight/file_utils.h
     include/CVLight/raw.h
     include/CVLight/rgb_linearize.h
     include/CVLight/hue_sat_map_correction.h
@@ -27,7 +32,6 @@ set(SRCS
     src/cv_light.cpp
     src/color_temperature.cpp
     src/utils.cpp
-    src/file_utils.cpp
     src/raw.cpp
     src/rgb_linearize.cpp
     src/hue_sat_map_correction.cpp
@@ -78,7 +82,13 @@ endif()
 source_group("CVLight" FILES ${PUBLIC_HDRS})
 source_group("src" FILES ${SRCS})
 
-target_link_libraries(${PROJECT_NAME} PUBLIC ::napalm Eigen3::Eigen Boost::filesystem Boost::disable_autolinking Boost::dynamic_linking Boost::regex)
+target_link_libraries(${PROJECT_NAME} 
+    PUBLIC 
+        ::napalm Eigen3::Eigen ::plutils
+        Boost::filesystem
+        Boost::disable_autolinking
+        Boost::dynamic_linking
+        Boost::regex)
 
 include(GenerateExportHeader)
 generate_export_header(${PROJECT_NAME} EXPORT_FILE_NAME ${CMAKE_BINARY_DIR}/gen/${PROJECT_NAME}/${PROJECT_NAME}_export.h)

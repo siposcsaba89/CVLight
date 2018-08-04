@@ -3,7 +3,7 @@
 #define BOOST_TEST_MODULE MyTest
 #include <boost/test/unit_test.hpp>
 
-#include <CVLight/file_utils.h>
+#include <plutils/file_utils.h>
 #include <boost/filesystem.hpp>
 #include <boost/foreach.hpp>
 #include <iostream>
@@ -47,16 +47,16 @@ BOOST_AUTO_TEST_CASE(file_tools)
     std::cout << p.root_directory().string() << std::endl;
 
     
-    std::cout << cvl::getHome() << std::endl;
+    std::cout << plu::getHome() << std::endl;
     
-    BOOST_REQUIRE( !cvl::getHome().empty());
+    BOOST_REQUIRE( !plu::getHome().empty());
 
-    auto drive_letters = cvl::getRootFolders();
+    auto drive_letters = plu::getRootFolders();
 
     for (auto & d : drive_letters)
         std::cout << d << std::endl;
 
-    cvl::FilePath path("e:\\tools\\boost_1_60_0\\libs\\test\\");
+    plu::FilePath path("e:\\tools\\boost_1_60_0\\libs\\test\\");
 
     for (auto & d : path.getChilds("*.html"))
         std::cout << d.getPath() << std::endl;
