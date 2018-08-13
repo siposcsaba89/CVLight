@@ -457,20 +457,7 @@ namespace cvl
             }
             d_hue_sat_map_correction->write(hue_sat_map_I.deltas.data(), napalm::SYNC_MODE_ASYNC);
         }
-        if (cam_profile.look_table && cam_profile.id != user_prof_id)
-        {
-            auto & lt = cam_profile.look_table;
-            if (!d_look_table ||
-                d_look_table->img_size.x != lt->sat_divisions ||
-                d_look_table->img_size.y != lt->hue_divisions ||
-                d_look_table->img_size.z != lt->val_divisions)
-            {
-                d_look_table.reset(ctx.createImg(
-                    napalm::ImgFormat(napalm::IMG_CHANNEL_FORMAT_RGBA, napalm::DATA_TYPE_FLOAT, napalm::IMAGE_TYPE_IMAGE3D),
-                    napalm::ImgRegion(lt->sat_divisions, lt->hue_divisions, lt->val_divisions)));
-            }
-            d_look_table->write(lt->deltas.data());
-        }
+       
         
         calc_exposure = exposure + cam_profile.total_baseline_exposure -
             (std::log(stage3gain) / std::log(2.0f));

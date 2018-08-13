@@ -136,7 +136,7 @@ namespace cvl
             const ColorTemperature & color_temp = ColorTemperature(D50_white_xy),
             float exposure = 0.0f, float shadows = 5.0f);
 
-        void updateToneTable(napalm::Context & ctx, const TableF & tone_table);
+        //void updateToneTable(napalm::Context & ctx, const TableF & tone_table);
         
         ///calculated values
         Eigen::Matrix3f T_CM_I; /// interpolated color matrix
@@ -159,12 +159,17 @@ namespace cvl
         float black;
 
 
+        float exposure = 0.0f;
+        float shadows = 5.0f;
+        float gain;
+        float shadow_scale;
+
         //tone curv
-        std::shared_ptr<napalm::Img> d_tone_mapping_table;
+        //std::shared_ptr<napalm::Img> d_tone_mapping_table;
         
         // interpolated hue, saturation, value map
-        std::shared_ptr<napalm::Img> d_hue_sat_map_correction;
-        std::shared_ptr<napalm::Img> d_look_table;
+        //std::shared_ptr<napalm::Img> d_hue_sat_map_correction;
+        //std::shared_ptr<napalm::Img> d_look_table;
 
         int32_t user_prof_id = -1;
         TableF tone_table;
