@@ -9,6 +9,9 @@
 namespace cvl
 {
     float illuminantToTemperature(uint32_t illuminant);
+    const float * getDefaultToneTableData();
+    size_t getDefaultToneTableSize();
+
 
     struct MosaicInfo
     {

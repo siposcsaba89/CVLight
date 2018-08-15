@@ -311,6 +311,16 @@ namespace cvl
         }
     }
 
+    const float * getDefaultToneTableData()
+    {
+        return default_tone_curv_table;
+    }
+
+    size_t getDefaultToneTableSize()
+    {
+        return sizeof(default_tone_curv_table);
+    }
+
     void UserCameraProfile::updateCameraProfile(const CameraProfile & cam_profile, 
         napalm::Context & ctx,
         float stage3gain,
@@ -446,16 +456,6 @@ namespace cvl
 
             }
 
-            if (!d_hue_sat_map_correction ||
-                d_hue_sat_map_correction->img_size.x != hue_sat_map_I.sat_divisions ||
-                d_hue_sat_map_correction->img_size.y != hue_sat_map_I.hue_divisions ||
-                d_hue_sat_map_correction->img_size.z != hue_sat_map_I.val_divisions)
-            {
-                d_hue_sat_map_correction.reset(ctx.createImg(
-                    napalm::ImgFormat(napalm::IMG_CHANNEL_FORMAT_RGBA, napalm::DATA_TYPE_FLOAT, napalm::IMAGE_TYPE_IMAGE3D),
-                    napalm::ImgRegion(hue_sat_map_I.sat_divisions, hue_sat_map_I.hue_divisions, hue_sat_map_I.val_divisions)));
-            }
-            d_hue_sat_map_correction->write(hue_sat_map_I.deltas.data(), napalm::SYNC_MODE_ASYNC);
         }
        
         
@@ -466,30 +466,9 @@ namespace cvl
         black = shadows * shadow_scale * stage3gain * 0.001f;
         black = std::min(black, 0.99f * white);
 
-        //tonecurv
-        if (!d_tone_mapping_table)
-        {
-            tone_table.width = int(sizeof(default_tone_curv_table) / sizeof(float));
-            tone_table.table_data.resize(tone_table.width);
-            tone_table.height = 1;
-            memcpy(tone_table.data(), default_tone_curv_table, tone_table.width * sizeof(float));
-            updateToneTable(ctx, tone_table);
-        }
 
         T_Final_RGB = cvl::T_Matrix_PCS(T_sRGB_PCS_matrix) * T_ProPhotoRGB_PCS.inverse();
 
         user_prof_id = cam_profile.id;
-    }
-    void UserCameraProfile::updateToneTable(
-        napalm::Context & ctx,
-        const TableF & tone_table)
-    {
-        if (!d_tone_mapping_table || d_tone_mapping_table->img_size.x != tone_table.width)
-        {
-            d_tone_mapping_table.reset(ctx.createImg(
-                napalm::ImgFormat(napalm::IMG_CHANNEL_FORMAT_INTENSITY, napalm::DATA_TYPE_FLOAT, napalm::IMAGE_TYPE_IMAGE1D),
-                napalm::ImgRegion(tone_table.width)));
-        }
-        d_tone_mapping_table->write(tone_table.data(), napalm::SYNC_MODE_ASYNC);
     }
 }
