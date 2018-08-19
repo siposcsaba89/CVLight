@@ -41,7 +41,7 @@ void tone_mapping_kernel_sRGB(
     int i = get_global_id(0);
     int j = get_global_id(1);
 
-    int2 img_dim = get_image_dim(img);
+    int2 img_dim = get_image_dim(img_out);
     if (i < img_dim.x && j < img_dim.y)
     {
         float4 rgb = read_imagef(img, (int2)(i, j));

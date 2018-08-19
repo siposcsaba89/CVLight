@@ -255,8 +255,8 @@ void hue_sat_map_kernel(
     const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
         CLK_ADDRESS_CLAMP_TO_EDGE |
         CLK_FILTER_LINEAR;
-
-    int2 img_dim = get_image_dim(img);
+    
+    int2 img_dim = get_image_dim(img_out);
     if (i < img_dim.x && j < img_dim.y)
     {
         float4 rgb = read_imagef(img, samplerA, xy);
@@ -265,15 +265,15 @@ void hue_sat_map_kernel(
             clamp((T_RGB_cam[3] * rgb.x + T_RGB_cam[4] * rgb.y + T_RGB_cam[5] * rgb.z), 0.0f, 1.0f),
             clamp((T_RGB_cam[6] * rgb.x + T_RGB_cam[7] * rgb.y + T_RGB_cam[8] * rgb.z), 0.0f, 1.0f),
             1.0f);
-
+    
         //hue sat correction
         rgb = hue_sat_correction(hue_sat_map, rgb);
-
+    
         //exposure curv
         rgb.x = exposureRamp(rgb.x, white, black, min_black);
         rgb.y = exposureRamp(rgb.y, white, black, min_black);
         rgb.z = exposureRamp(rgb.z, white, black, min_black);
-
+    
         write_imagef(img_out, (int2)(i, j), clamp(rgb, 0.0f, 1.0f));
     }
 
