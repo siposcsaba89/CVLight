@@ -264,211 +264,213 @@ static const float default_tone_curv_table[] =
 
 namespace cvl
 {
-    int32_t CameraProfile::id_counter = 0;
+int32_t CameraProfile::id_counter = 0;
 
-    CameraProfile::CameraProfile() : id(id_counter++)
+CameraProfile::CameraProfile() : id(id_counter++)
+{
+}
+
+///pro photo pcs matrix
+const static Eigen::Matrix3f T_ProPhotoRGB_PCS_matrix = (Eigen::Matrix3f() <<
+                                                         0.7977f, 0.1352f, 0.0313f,
+                                                         0.2880f, 0.7119f, 0.0001f,
+                                                         0.0000f, 0.0000f, 0.8249f).finished();
+
+//final srgb machint
+const static Eigen::Matrix3f T_sRGB_PCS_matrix = (Eigen::Matrix3f() <<
+                                                  0.4361f, 0.3851f, 0.1431f, // srgb matrix
+                                                  0.2225f, 0.7169f, 0.0606f,
+                                                  0.0139f, 0.0971f, 0.7141f).finished();
+
+
+float illuminantToTemperature(uint32_t illuminant)
+{
+    switch (illuminant)
     {
+    case LIGHT_SOURCE_StandardLightA:
+    case LIGHT_SOURCE_Tungsten: return 2850.0;
+    case LIGHT_SOURCE_ISOStudioTungsten: return 3200.0;
+    case LIGHT_SOURCE_D50: return 5000.0;
+    case LIGHT_SOURCE_D55:
+    case LIGHT_SOURCE_Daylight:
+    case LIGHT_SOURCE_FineWeather:
+    case LIGHT_SOURCE_Flash:
+    case LIGHT_SOURCE_StandardLightB: return 5500.0;
+    case LIGHT_SOURCE_D65:
+    case LIGHT_SOURCE_StandardLightC:
+    case LIGHT_SOURCE_CloudyWeather: return 6500.0;
+    case LIGHT_SOURCE_D75:
+    case LIGHT_SOURCE_Shade: return 7500.0;
+    case LIGHT_SOURCE_DaylightFluorescent: return (5700.0 + 7100.0) * 0.5;
+    case LIGHT_SOURCE_DayWhiteFluorescent: return (4600.0 + 5500.0) * 0.5;
+    case LIGHT_SOURCE_CoolWhiteFluorescent:
+    case LIGHT_SOURCE_Fluorescent: return (3800.0 + 4500.0) * 0.5;
+    case LIGHT_SOURCE_WhiteFluorescent: return (3250.0 + 3800.0) * 0.5;
+    case LIGHT_SOURCE_WarmWhiteFluorescent: return (2600.0 + 3250.0) * 0.5;
+    default: return 0.0;
+    }
+}
+
+const float * getDefaultToneTableData()
+{
+    return default_tone_curv_table;
+}
+
+size_t getDefaultToneTableSize()
+{
+    return sizeof(default_tone_curv_table);
+}
+
+void UserCameraProfile::updateCameraProfile(const CameraProfile & cam_profile,
+                                            napalm::Context & ctx,
+                                            const Eigen::Vector2f & xy_white)
+{
+    this->color_params.color_temprature = ColorTemperature(xy_white);
+    updateCameraProfile(cam_profile, ctx);
+}
+
+void UserCameraProfile::updateCameraProfile(const CameraProfile & cam_profile,
+                                            napalm::Context & ctx,
+                                            const Eigen::Vector3f & cam_neutral)
+{
+    auto xy_white = cvl::cameraNeutralToXy(cam_neutral,
+                                           cam_profile.T_ColorMatrices[0], cam_profile.T_ColorMatrices[1],
+                                           cam_profile.calibration_temperatures[0],
+                                           cam_profile.calibration_temperatures[1]);
+
+    this->color_params.color_temprature = ColorTemperature(xy_white);
+    updateCameraProfile(cam_profile, ctx);
+}
+
+void UserCameraProfile::updateCameraProfile(const CameraProfile & cam_profile,
+                                            napalm::Context & ctx)
+{
+    camera_profile = &cam_profile;
+    Eigen::Vector2f xy_white = color_params.color_temprature.xyWite();
+
+    float alpha = cvl::findLinearInterpolationCoefficient(
+        cam_profile.calibration_temperatures[0],
+        cam_profile.calibration_temperatures[1],
+        color_params.color_temprature.temperature());
+
+    T_CM_I = alpha * cam_profile.T_ColorMatrices[0] +
+        (1 - alpha)* cam_profile.T_ColorMatrices[1];
+    if (!cam_profile.T_ForwardMatrices.empty())
+        T_FM_I = alpha * cam_profile.T_ForwardMatrices[0] +
+        (1 - alpha)* cam_profile.T_ForwardMatrices[1];
+    //if (!prof.T_RM.empty())
+    //    cam_profile.T_RM_I = alpha * prof.T_RM[0] + (1 - alpha)* prof.T_RM[1];
+    T_CC_I = alpha * cam_profile.T_CameraCalibrations[0] +
+        (1 - alpha)* cam_profile.T_CameraCalibrations[1];
+
+    camera_white = T_CM_I * cvl::xy2XYZ(xy_white);
+
+    float white_scale = 1.0f / camera_white.maxCoeff();
+    camera_white(0) = cvl::clamp(white_scale * camera_white(0), 0.0001f, 1.0f);
+    camera_white(1) = cvl::clamp(white_scale * camera_white(1), 0.0001f, 1.0f);
+    camera_white(2) = cvl::clamp(white_scale * camera_white(2), 0.0001f, 1.0f);
+    //0.3457, 0.3585 D50 coord
+    Eigen::Matrix3f T_D50_PCS = cvl::BradfordCromaticAdaptationMatrix(
+        cvl::xy2XYZ(cvl::D50_white_xy),
+        cvl::xy2XYZ(xy_white)
+    );
+    T_Cam_PCS = T_CM_I * T_D50_PCS;
+
+    float s = 1.0f / (T_Cam_PCS * cvl::xy2XYZ(cvl::D50_white_xy)).maxCoeff();
+    T_Cam_PCS = s * T_Cam_PCS;
+
+    if (!cam_profile.T_ForwardMatrices.empty())
+    {
+        Eigen::Matrix3f individual_ref = (cam_profile.T_AB * T_CC_I).inverse();
+        Eigen::Vector3f ref_cam_white = individual_ref * camera_white;
+        T_PCS_Cam = T_FM_I * ref_cam_white.asDiagonal().inverse() * individual_ref;
+    }
+    else
+    {
+        T_PCS_Cam = T_Cam_PCS.inverse();
     }
 
-    ///pro photo pcs matrix
-    const static Eigen::Matrix3f T_ProPhotoRGB_PCS_matrix = (Eigen::Matrix3f() <<
-        0.7977f, 0.1352f, 0.0313f,
-        0.2880f, 0.7119f, 0.0001f,
-        0.0000f, 0.0000f, 0.8249f).finished();
+    Eigen::Matrix3f  T_ProPhotoRGB_PCS = cvl::T_Matrix_PCS(T_ProPhotoRGB_PCS_matrix);
+    T_RGB_Cam = T_ProPhotoRGB_PCS * T_PCS_Cam;
 
-    //final srgb machint
-    const static Eigen::Matrix3f T_sRGB_PCS_matrix = (Eigen::Matrix3f() <<
-        0.4361f, 0.3851f, 0.1431f, // srgb matrix
-        0.2225f, 0.7169f, 0.0606f,
-        0.0139f, 0.0971f, 0.7141f).finished();
-
-
-    float illuminantToTemperature(uint32_t illuminant)
+    if (!cam_profile.hue_sat_map.empty())
     {
-        switch (illuminant)
+        if (alpha >= 1.0)
         {
-        case LIGHT_SOURCE_StandardLightA:
-        case LIGHT_SOURCE_Tungsten: return 2850.0;
-        case LIGHT_SOURCE_ISOStudioTungsten: return 3200.0;
-        case LIGHT_SOURCE_D50: return 5000.0;
-        case LIGHT_SOURCE_D55:
-        case LIGHT_SOURCE_Daylight:
-        case LIGHT_SOURCE_FineWeather:
-        case LIGHT_SOURCE_Flash:
-        case LIGHT_SOURCE_StandardLightB: return 5500.0;
-        case LIGHT_SOURCE_D65:
-        case LIGHT_SOURCE_StandardLightC:
-        case LIGHT_SOURCE_CloudyWeather: return 6500.0;
-        case LIGHT_SOURCE_D75:
-        case LIGHT_SOURCE_Shade: return 7500.0;
-        case LIGHT_SOURCE_DaylightFluorescent: return (5700.0 + 7100.0) * 0.5;
-        case LIGHT_SOURCE_DayWhiteFluorescent: return (4600.0 + 5500.0) * 0.5;
-        case LIGHT_SOURCE_CoolWhiteFluorescent:
-        case LIGHT_SOURCE_Fluorescent: return (3800.0 + 4500.0) * 0.5;
-        case LIGHT_SOURCE_WhiteFluorescent: return (3250.0 + 3800.0) * 0.5;
-        case LIGHT_SOURCE_WarmWhiteFluorescent: return (2600.0 + 3250.0) * 0.5;
-        default: return 0.0;
+            hue_sat_map_I = cam_profile.hue_sat_map[0];
         }
-    }
-
-    const float * getDefaultToneTableData()
-    {
-        return default_tone_curv_table;
-    }
-
-    size_t getDefaultToneTableSize()
-    {
-        return sizeof(default_tone_curv_table);
-    }
-
-    void UserCameraProfile::updateCameraProfile(const CameraProfile & cam_profile, 
-        napalm::Context & ctx,
-        float stage3gain,
-        float shadow_scale,
-        const Eigen::Vector2f & xy_white, float exposure, float shadows)
-    {
-        this->xy_white = xy_white;
-        updateCameraProfile(cam_profile, 
-            ctx, stage3gain, shadow_scale,
-            ColorTemperature(xy_white), exposure, shadows);
-    }
-
-    void UserCameraProfile::updateCameraProfile(const CameraProfile & cam_profile, 
-        napalm::Context & ctx,
-        float stage3gain,
-        float shadow_scale,
-        const Eigen::Vector3f & cam_neutral, float exposure, float shadows)
-    {
-        xy_white = cvl::cameraNeutralToXy(cam_neutral,
-            cam_profile.T_ColorMatrices[0], cam_profile.T_ColorMatrices[1],
-            cam_profile.calibration_temperatures[0],
-            cam_profile.calibration_temperatures[1]);
-
-        updateCameraProfile(cam_profile, 
-            ctx, stage3gain, shadow_scale,
-            ColorTemperature(xy_white), exposure, shadows);
-    }
-
-    void UserCameraProfile::updateCameraProfile(const CameraProfile & cam_profile,
-        napalm::Context & ctx,
-        float stage3gain,
-        float shadow_scale,
-        const ColorTemperature & color_temp, float exposure, float shadows)
-    {
-        color_temprature = color_temp;
-        xy_white = color_temprature.xyWite();
-
-        float alpha = cvl::findLinearInterpolationCoefficient(
-            cam_profile.calibration_temperatures[0],
-            cam_profile.calibration_temperatures[1],
-            color_temprature.temperature());
-
-        T_CM_I = alpha * cam_profile.T_ColorMatrices[0] + 
-            (1 - alpha)* cam_profile.T_ColorMatrices[1];
-        if (!cam_profile.T_ForwardMatrices.empty())
-            T_FM_I = alpha * cam_profile.T_ForwardMatrices[0] + 
-            (1 - alpha)* cam_profile.T_ForwardMatrices[1];
-        //if (!prof.T_RM.empty())
-        //    cam_profile.T_RM_I = alpha * prof.T_RM[0] + (1 - alpha)* prof.T_RM[1];
-        T_CC_I = alpha * cam_profile.T_CameraCalibrations[0] + 
-            (1 - alpha)* cam_profile.T_CameraCalibrations[1];
-
-        camera_white = T_CM_I * cvl::xy2XYZ(xy_white);
-
-        float white_scale = 1.0f / camera_white.maxCoeff();
-        camera_white(0) = cvl::clamp(white_scale * camera_white(0), 0.0001f, 1.0f);
-        camera_white(1) = cvl::clamp(white_scale * camera_white(1), 0.0001f, 1.0f);
-        camera_white(2) = cvl::clamp(white_scale * camera_white(2), 0.0001f, 1.0f);
-        //0.3457, 0.3585 D50 coord
-        Eigen::Matrix3f T_D50_PCS = cvl::BradfordCromaticAdaptationMatrix(
-            cvl::xy2XYZ(cvl::D50_white_xy),
-            cvl::xy2XYZ(xy_white)
-        );
-        T_Cam_PCS = T_CM_I * T_D50_PCS;
-
-        float s = 1.0f / (T_Cam_PCS * cvl::xy2XYZ(cvl::D50_white_xy)).maxCoeff();
-        T_Cam_PCS = s * T_Cam_PCS;
-
-        if (!cam_profile.T_ForwardMatrices.empty())
+        else if (alpha <= 0.0)
         {
-            Eigen::Matrix3f individual_ref = (cam_profile.T_AB * T_CC_I).inverse();
-            Eigen::Vector3f ref_cam_white = individual_ref * camera_white;
-            T_PCS_Cam = T_FM_I * ref_cam_white.asDiagonal().inverse() * individual_ref;
+            hue_sat_map_I = cam_profile.hue_sat_map[1];
         }
-        else
+        else // Both maps must be valid if we are using both.
         {
-            T_PCS_Cam = T_Cam_PCS.inverse();
-        }
+            auto & m1 = cam_profile.hue_sat_map[0];
+            auto & m2 = cam_profile.hue_sat_map[1];
 
-        Eigen::Matrix3f  T_ProPhotoRGB_PCS = cvl::T_Matrix_PCS(T_ProPhotoRGB_PCS_matrix);
-        T_RGB_Cam = T_ProPhotoRGB_PCS * T_PCS_Cam;
-
-        if (!cam_profile.hue_sat_map.empty())
-        {
-            if (alpha >= 1.0)
+            if (m1.hue_divisions != m2.hue_divisions ||
+                m1.sat_divisions != m2.sat_divisions ||
+                m1.val_divisions != m2.val_divisions)
             {
-                hue_sat_map_I = cam_profile.hue_sat_map[0];
-            }
-            else if (alpha <= 0.0)
-            {
-                hue_sat_map_I = cam_profile.hue_sat_map[1];
-            }
-            else // Both maps must be valid if we are using both.
-            {
-                auto & m1 = cam_profile.hue_sat_map[0];
-                auto & m2 = cam_profile.hue_sat_map[1];
 
-                if (m1.hue_divisions != m2.hue_divisions ||
-                    m1.sat_divisions != m2.sat_divisions ||
-                    m1.val_divisions != m2.val_divisions)
-                {
-
-                    assert("map1 and map2 have different sizes");
-                    std::runtime_error("map1 and map2 have different sizes");
-
-                }
-
-                if (m1.sat_divisions != hue_sat_map_I.sat_divisions ||
-                    m1.hue_divisions != hue_sat_map_I.hue_divisions ||
-                    m1.val_divisions != hue_sat_map_I.val_divisions)
-                {
-                    hue_sat_map_I = m1;
-                }
-                float w1 = (float)alpha;
-                float w2 = 1.0f - w1;
-
-                size_t count = m1.deltas.size();
-
-                for (size_t i = 0; i < count; ++i)
-                {
-                    hue_sat_map_I.deltas[i].hue_shift =
-                        w1 * m1.deltas[i].hue_shift +
-                        w2 * m2.deltas[i].hue_shift;
-
-                    hue_sat_map_I.deltas[i].sat_scale =
-                        w1 * m1.deltas[i].sat_scale +
-                        w2 * m2.deltas[i].sat_scale;
-
-                    hue_sat_map_I.deltas[i].val_scale =
-                        w1 * m1.deltas[i].val_scale +
-                        w2 * m2.deltas[i].val_scale;
-                }
+                assert("map1 and map2 have different sizes");
+                std::runtime_error("map1 and map2 have different sizes");
 
             }
 
+            if (m1.sat_divisions != hue_sat_map_I.sat_divisions ||
+                m1.hue_divisions != hue_sat_map_I.hue_divisions ||
+                m1.val_divisions != hue_sat_map_I.val_divisions)
+            {
+                hue_sat_map_I = m1;
+            }
+            float w1 = (float)alpha;
+            float w2 = 1.0f - w1;
+
+            size_t count = m1.deltas.size();
+
+            for (size_t i = 0; i < count; ++i)
+            {
+                hue_sat_map_I.deltas[i].hue_shift =
+                    w1 * m1.deltas[i].hue_shift +
+                    w2 * m2.deltas[i].hue_shift;
+
+                hue_sat_map_I.deltas[i].sat_scale =
+                    w1 * m1.deltas[i].sat_scale +
+                    w2 * m2.deltas[i].sat_scale;
+
+                hue_sat_map_I.deltas[i].val_scale =
+                    w1 * m1.deltas[i].val_scale +
+                    w2 * m2.deltas[i].val_scale;
+            }
+
         }
-       
-        
-        calc_exposure = exposure + cam_profile.total_baseline_exposure -
-            (std::log(stage3gain) / std::log(2.0f));
-        white = 1.0f / std::pow(2.0f, std::max(-10.0f, calc_exposure));
 
-        black = shadows * shadow_scale * stage3gain * 0.001f;
-        black = std::min(black, 0.99f * white);
-
-
-        T_Final_RGB = cvl::T_Matrix_PCS(T_sRGB_PCS_matrix) * T_ProPhotoRGB_PCS.inverse();
-
-        user_prof_id = cam_profile.id;
     }
+
+
+    //calc_exposure = color_params.exposure + cam_profile.total_baseline_exposure -
+    //    (std::log(color_params.gain) / std::log(2.0f));
+    //white = 1.0f / std::pow(2.0f, std::max(-10.0f, calc_exposure));
+    //
+    //black = color_params.shadows * color_params.shadow_scale * color_params.gain * 0.001f;
+    //black = std::min(black, 0.99f * white);
+
+
+    T_Final_RGB = cvl::T_Matrix_PCS(T_sRGB_PCS_matrix) * T_ProPhotoRGB_PCS.inverse();
+
+    user_prof_id = cam_profile.id;
+}
+float UserCameraProfile::black() const
+{
+    return color_params.calculateBlack(camera_profile->total_baseline_exposure);
+}
+float UserCameraProfile::white() const
+{
+    return color_params.calculateWhite(camera_profile->total_baseline_exposure);
+}
+float UserCameraProfile::exposure() const
+{
+    return color_params.calculateExposure(camera_profile->total_baseline_exposure);
+}
 }

@@ -12,8 +12,10 @@ namespace cvl
         ColorTemperature(const Eigen::Vector2f & chromaticity_white_coord);
         void setXyWhite(const Eigen::Vector2f & chromaticity_white_coord);
         Eigen::Vector2f xyWite() const;
-        float tint() const;
-        float temperature() const;
+        const float & tint() const;
+        float & tint();
+        const float & temperature() const;
+        float & temperature();
         void setTemperature(float temperature);
         void setTint(float tint);
         void setTempTint(float temperature, float tint);
