@@ -26,6 +26,7 @@ set(PUBLIC_HDRS
     include/CVLight/rgb_linearize.h
     include/CVLight/hue_sat_map_correction.h
     include/CVLight/tone_mapping.h
+    include/CVLight/histogram.h
 )
 
 set(SRCS 
@@ -36,6 +37,7 @@ set(SRCS
     src/rgb_linearize.cpp
     src/hue_sat_map_correction.cpp
     src/tone_mapping.cpp
+    src/histogram.cpp
 )
 
 find_package(Eigen3 REQUIRED CONFIG)
@@ -52,7 +54,7 @@ set (PROGRAMS
     src/kernels/convolv.cl
     src/kernels/demosaic_dfpd.cl #directional filtering posterior decision
     src/kernels/linearize.cl
-    src/kernels/histogram.cl
+    src/kernels/kernel_histogram.cl
     src/kernels/hsv_map_correct.cl
     src/kernels/tone_mapping.cl
 )

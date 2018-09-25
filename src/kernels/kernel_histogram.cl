@@ -55,13 +55,13 @@ void histogram_image_rgba_fp(image2d_t img, int num_pixels_per_workitem, global 
     int     local_size = (int)get_local_size(0) * (int)get_local_size(1);
     int     image_width = get_image_width(img);
     int     image_height = get_image_height(img);
-    int     group_indx = mad24(get_group_id(1), get_num_groups(0), get_group_id(0)) * 257 * 3;
+    int     group_indx = mad24((int)get_group_id(1), (int)get_num_groups(0), (int)get_group_id(0)) * 257 * 3;
     int     x = get_global_id(0);
     int     y = get_global_id(1);
     
     local uint  tmp_histogram[257 * 3];
         
-    int     tid = mad24(get_local_id(1), get_local_size(0), get_local_id(0));
+    int     tid = mad24((int)get_local_id(1), (int)get_local_size(0), (int)get_local_id(0));
     int     j = 257 * 3;
     int     indx = 0;
     
@@ -82,7 +82,8 @@ void histogram_image_rgba_fp(image2d_t img, int num_pixels_per_workitem, global 
     {
         if ((idx < image_width) && (y < image_height))
         {                
-            float4 clr = read_imagef(img, CLK_NORMALIZED_COORDS_FALSE | CLK_ADDRESS_CLAMP_TO_EDGE | CLK_FILTER_NEAREST, (float2)(idx, y));
+            float4 clr = read_imagef(img,
+                (int2)(idx, y));
     
             ushort   indx;
             indx = convert_ushort_sat(min(clr.x, 1.0f) * 256.0f);
@@ -163,13 +164,13 @@ void histogram_image_rgba_unorm8(image2d_t img, int num_pixels_per_workitem, glo
     int     local_size = (int)get_local_size(0) * (int)get_local_size(1);
     int     image_width = get_image_width(img);
     int     image_height = get_image_height(img);
-    int     group_indx = mad24(get_group_id(1), get_num_groups(0), get_group_id(0)) * 256 * 3;
+    int     group_indx = mad24((int)get_group_id(1), (int)get_num_groups(0), (int)get_group_id(0)) * 256 * 3;
     int     x = get_global_id(0);
     int     y = get_global_id(1);
     
     local uint  tmp_histogram[256 * 3];
         
-    int     tid = mad24(get_local_id(1), get_local_size(0), get_local_id(0));
+    int     tid = mad24((int)get_local_id(1), (int)get_local_size(0), (int)get_local_id(0));
     int     j = 256 * 3;
     int     indx = 0;
     
@@ -190,7 +191,8 @@ void histogram_image_rgba_unorm8(image2d_t img, int num_pixels_per_workitem, glo
     {
         if ((idx < image_width) && (y < image_height))
         {                
-            float4 clr = read_imagef(img, CLK_NORMALIZED_COORDS_FALSE | CLK_ADDRESS_CLAMP_TO_EDGE | CLK_FILTER_NEAREST, (float2)(idx, y));
+            float4 clr = read_imagef(img, 
+                (int2)(idx, y));
     
             uchar   indx_x, indx_y, indx_z;
             indx_x = convert_uchar_sat(clr.x * 255.0f);

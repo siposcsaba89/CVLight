@@ -484,6 +484,56 @@ kernel void dfpd_demosaic_image_image_avalue_kernel(
     local ushort R[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
     local ushort B[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
 
+
+    ///upper left corner
+    ushort loc_x = get_local_id(0);
+    ushort loc_y = get_local_id(1);
+    ushort lId = loc_y * (THREADS_PER_BLOCK + 8) + loc_x;
+    bayer[lId] = 0;
+    G_h[lId] = 0;
+    D_h[lId] = 0;
+    D_v[lId] = 0;
+    G_v[lId] = 0;
+    R[lId] = 0;
+    B[lId] = 0;
+    //top right
+    if (loc_x < 8)
+    {
+        lId = loc_y * (THREADS_PER_BLOCK + 8) + loc_x + THREADS_PER_BLOCK;
+        bayer[lId] = 0;
+        G_h[lId] = 0;
+        D_h[lId] = 0;
+        D_v[lId] = 0;
+        G_v[lId] = 0;
+        R[lId] = 0;
+        B[lId] = 0;
+    }
+    //bottom left
+    if (loc_y < 8)
+    {
+        lId = (loc_y + THREADS_PER_BLOCK) * (THREADS_PER_BLOCK + 8) + loc_x;
+        bayer[lId] = 0;
+        G_h[lId] = 0;
+        D_h[lId] = 0;
+        D_v[lId] = 0;
+        G_v[lId] = 0;
+        R[lId] = 0;
+        B[lId] = 0;
+    }
+    if (loc_y < 8 && loc_x < 8)
+    {
+        lId = (loc_y + THREADS_PER_BLOCK) * (THREADS_PER_BLOCK + 8) + loc_x + THREADS_PER_BLOCK;
+        bayer[lId] = 0;
+        G_h[lId] = 0;
+        D_h[lId] = 0;
+        D_v[lId] = 0;
+        G_v[lId] = 0;
+        R[lId] = 0;
+        B[lId] = 0;
+    }
+
+    barrier(CLK_LOCAL_MEM_FENCE);
+
     const int s_w = THREADS_PER_BLOCK + 8;
 
     //loadDataFromBuffer(bayer, bayer_in, jj, ii, w, h, s_w);
