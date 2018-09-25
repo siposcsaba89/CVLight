@@ -166,7 +166,7 @@ void hue_sat_correction_kernel(
         CLK_ADDRESS_CLAMP_TO_EDGE |
         CLK_FILTER_LINEAR;
 
-    int2 img_dim = get_image_dim(img);
+    int2 img_dim = get_image_dim(img_out);
     if (i < img_dim.x && j < img_dim.y)
     {
         float4 rgb = read_imagef(img, samplerA, xy);
@@ -212,7 +212,7 @@ void hue_sat_map_lt_kernel(
         CLK_ADDRESS_CLAMP_TO_EDGE |
         CLK_FILTER_LINEAR;
 
-    int2 img_dim = get_image_dim(img);
+    int2 img_dim = get_image_dim(img_out);
     if (i < img_dim.x && j < img_dim.y)
     {
         float4 rgb = read_imagef(img, samplerA, xy);
@@ -299,7 +299,7 @@ void rgb_exposure_ramp_kernel(
         CLK_ADDRESS_CLAMP_TO_EDGE |
         CLK_FILTER_LINEAR;
 
-    int2 img_dim = get_image_dim(img);
+    int2 img_dim = get_image_dim(img_out);
     if (i < img_dim.x && j < img_dim.y)
     {
         float4 rgb = read_imagef(img, samplerA, xy);
