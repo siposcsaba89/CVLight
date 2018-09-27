@@ -21,6 +21,18 @@ if (NOT TARGET ::napalm)
     find_package(napalm REQUIRED)
 endif()
 
+find_package(libjpeg-turbo REQUIRED CONFIG)
+find_package(Eigen3 REQUIRED CONFIG)
+find_package(dng_sdk REQUIRED)
+find_package(OpenCV REQUIRED)
+
+set(Boost_USE_STATIC_LIBS        OFF) # only find static libs
+set(Boost_USE_MULTITHREADED      ON)
+set(Boost_USE_STATIC_RUNTIME    OFF)
+find_package(Boost REQUIRED COMPONENTS
+             filesystem regex)
+
+
 set(PUBLIC_HDRS
     include/CVLight/cv_light.h
     include/CVLight/color_temperature.h
@@ -30,6 +42,7 @@ set(PUBLIC_HDRS
     include/CVLight/hue_sat_map_correction.h
     include/CVLight/tone_mapping.h
     include/CVLight/histogram.h
+    include/CVLight/img_io.h
 )
 
 set(SRCS 
@@ -42,17 +55,22 @@ set(SRCS
     src/tone_mapping.cpp
     src/histogram.cpp
 )
+set(SRCS_IMG_IO
+    src/img_io/img_io.cpp
+    src/img_io/io_jpeg.cpp
+    src/img_io/io_jpeg.h
+)
 
-find_package(Eigen3 REQUIRED CONFIG)
+set(PUBLIC_HDRS_RAWLIGHT
+    include/raw_light/raw_light.h
+)
 
+set(SRCS_RAWLIGHT
+    src/raw_light/raw_light.cpp
+    #src/raw_light/dcraw.cpp
+)
 
-set(Boost_USE_STATIC_LIBS        OFF) # only find static libs
-set(Boost_USE_MULTITHREADED      ON)
-set(Boost_USE_STATIC_RUNTIME    OFF)
-find_package(Boost REQUIRED COMPONENTS
-             filesystem regex)
-
-add_library(${PROJECT_NAME} ${PUBLIC_HDRS} ${SRCS})
+add_library(${PROJECT_NAME} ${PUBLIC_HDRS} ${SRCS} ${PUBLIC_HDRS_RAWLIGHT} ${SRCS_RAWLIGHT} ${SRCS_IMG_IO})
 set (PROGRAMS 
     src/kernels/convolv.cl
     src/kernels/demosaic_dfpd.cl #directional filtering posterior decision
@@ -80,12 +98,18 @@ if (BUILD_SHARED_LIBS)
 endif()
 set_target_properties(${PROJECT_NAME} PROPERTIES DEBUG_POSTFIX _d)
 set_target_properties(${PROJECT_NAME} PROPERTIES FOLDER libs)
+target_compile_definitions(${PROJECT_NAME} PRIVATE -DNO_JASPER=1 -DNO_JPEG=1 -DNO_LCMS=1)
+
 if (MSVC)
     target_compile_options(${PROJECT_NAME} PRIVATE "/MP")
 endif()
 
 source_group("CVLight" FILES ${PUBLIC_HDRS})
-source_group("src" FILES ${SRCS})
+source_group("raw_light" FILES ${PUBLIC_HDRS_RAWLIGHT})
+source_group("src\\cvlight" FILES ${SRCS})
+source_group("src\\cvlight\\img_io" FILES ${SRCS_IMG_IO})
+source_group("src\\raw_light" FILES ${SRCS_RAWLIGHT})
+
 
 target_link_libraries(${PROJECT_NAME} 
     PUBLIC 
@@ -93,7 +117,11 @@ target_link_libraries(${PROJECT_NAME}
         Boost::filesystem
         Boost::disable_autolinking
         Boost::dynamic_linking
-        Boost::regex)
+        Boost::regex
+        jpeg::turbojpeg-static
+        jpeg::jpeg-static
+        ::dng_sdk 
+        ${OpenCV_LIBRARIES})
 
 include(GenerateExportHeader)
 generate_export_header(${PROJECT_NAME} EXPORT_FILE_NAME ${CMAKE_BINARY_DIR}/gen/${PROJECT_NAME}/${PROJECT_NAME}_export.h)
@@ -124,10 +152,16 @@ install(FILES
     
 install(EXPORT ${PROJECT_NAME}-targets NAMESPACE :: DESTINATION lib/cmake/${PROJECT_NAME})
 
+#installing cvlight hdrs
 install(FILES
     ${CMAKE_BINARY_DIR}/gen/${PROJECT_NAME}/${PROJECT_NAME}_export.h
 	${PUBLIC_HDRS}
     DESTINATION include/${PROJECT_NAME}/${PROJECT_NAME})
+#installing raw_light hdrs
+install(FILES
+    ${CMAKE_BINARY_DIR}/gen/${PROJECT_NAME}/${PROJECT_NAME}_export.h
+	${PUBLIC_HDRS_RAWLIGHT}
+    DESTINATION include/${PROJECT_NAME}/raw_light/)
 
 if (BUILD_EXAMPLES)
     add_subdirectory(samples/tests)

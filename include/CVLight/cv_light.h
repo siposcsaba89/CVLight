@@ -9,6 +9,13 @@
 namespace cvl
 {
 
+class HostImage
+{
+public:
+private:
+};
+
+
 void convolv(napalm::Context * ctx, const napalm::Buffer * input, napalm::Buffer * output,
              int width, int height, int channel_count,
              const napalm::Buffer * kernel_data, int k_width, int k_height, int stream_idx = 0);
