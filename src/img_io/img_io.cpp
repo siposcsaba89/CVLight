@@ -1,3 +1,4 @@
+#include "..\..\include\CVLight\img_io.h"
 #include "CVLight/img_io.h"
 #include "io_jpeg.h"
 
@@ -15,6 +16,10 @@ std::unique_ptr<ImgWriter> cvl::ImgWriter::create(EncoderType img_io_type)
         break;
     }
     return nullptr;
+}
+
+ImgWriter::~ImgWriter()
+{
 }
 
 }

@@ -7,9 +7,77 @@ namespace cvl
   printf("ERROR in line %d while %s:\n%s\n", __LINE__, action, message); \
 }
 #define _throwtj(action)  _throw(action, tjGetErrorStr2(tjInstance))
-void JpegEncoder::write(const std::string & fname, 
-                        const napalm::Img & img, const ExifInfo & info)
+
+JpegEncoder::JpegEncoder()
 {
+}
+
+JpegEncoder::~JpegEncoder()
+{
+}
+
+void JpegEncoder::write(const std::string & fname,
+                        napalm::Img & img, const ExifInfo & info)
+{
+
+    int chc = 4;
+    if (img.format.img_channel_format == napalm::IMG_CHANNEL_FORMAT_INTENSITY)
+    {
+        chc = 1;
+    }
+
+
+    uint8_t * encode_buff = nullptr;
+    if (img.format.img_channel_format == napalm::IMG_CHANNEL_FORMAT_RGBA)
+    {
+        if (img.format.data_type == napalm::DATA_TYPE_UNORM_INT16 ||
+            img.format.data_type == napalm::DATA_TYPE_UNSIGNED_INT16)
+        {
+            uint16_t * tmp_buff = nullptr;
+            if ((img.mem_flag & napalm::MEM_FLAG_ALLOC_HOST_PTR) != 0)
+            {
+                tmp_buff = (uint16_t*)img.map();
+            }
+            else
+            {
+                m_tmp.resize(img.img_size.area() * chc * 2);
+                img.read(m_tmp.data());
+                tmp_buff = m_tmp.data();
+            }
+            m_data.resize(img.img_size.area() * chc);
+            for (size_t i = 0; i < img.img_size.area(); ++i)
+            {
+                m_data[i * chc + 0] = (uint8_t)(tmp_buff[i * chc + 0] / 65535.0f * 255.0f);
+                if (chc > 1)
+                {
+                    m_data[i * chc + 1] = (uint8_t)(tmp_buff[i * chc + 1] / 65535.0f * 255.0f);
+                    m_data[i * chc + 2] = (uint8_t)(tmp_buff[i * chc + 2] / 65535.0f * 255.0f);
+                }
+            }
+            if ((img.mem_flag & napalm::MEM_FLAG_ALLOC_HOST_PTR) != 0)
+            {
+                img.unmap();
+            }
+            encode_buff = m_data.data();
+        }
+        else if (img.format.data_type == napalm::DATA_TYPE_UNORM_INT8 ||
+                 img.format.data_type == napalm::DATA_TYPE_UNSIGNED_INT8)
+        {
+            if ((img.mem_flag & napalm::MEM_FLAG_ALLOC_HOST_PTR) != 0)
+            {
+                encode_buff = (uint8_t*)img.map();
+            }
+            else
+            {
+                m_data.resize(img.img_size.area() * chc);
+                img.read(m_data.data());
+                encode_buff = m_data.data();
+            }
+        }
+        else
+            assert(false && "Unknown image format!");
+    }
+    
 
 #define DEFAULT_SUBSAMP  TJSAMP_444
 #define DEFAULT_QUALITY  95
@@ -21,16 +89,13 @@ void JpegEncoder::write(const std::string & fname,
         outQual = DEFAULT_QUALITY;
 
     int outSubsamp = DEFAULT_SUBSAMP;
-    unsigned char * imgBuf;
-    int width = 0, height = 0;
-    //printf(", %s subsampling, quality = %d\n", subsampName[outSubsamp],
-    //       outQual);
+    int width = img.img_size.x, height = img.img_size.y;
     tjhandle tjInstance;
     if ((tjInstance = tjInitCompress()) == NULL)
         _throwtj("initializing compressor");
     int  pixelFormat = TJPF_RGBX;
     int flags = 0;
-    if (tjCompress2(tjInstance, imgBuf, width, 0, height, pixelFormat,
+    if (tjCompress2(tjInstance, encode_buff, width, 0, height, pixelFormat,
                     &jpegBuf, &jpegSize, outSubsamp, outQual, flags) < 0)
         _throwtj("compressing image");
     tjDestroy(tjInstance);  tjInstance = NULL;

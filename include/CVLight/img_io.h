@@ -13,11 +13,12 @@ enum EncoderType : uint16_t
 
 class ImgWriter
 {
+public:
     static std::unique_ptr<ImgWriter> create(EncoderType img_io_type = ENCODER_TYPE_JPEG);
 public:
     virtual ~ImgWriter();
     virtual void write(const std::string & fname,
-                       const napalm::Img & img,
+                       napalm::Img & img,
                        const ExifInfo & info = ExifInfo()) = 0;
     virtual void write(const std::string & fname,
                        const HostImage & img,
