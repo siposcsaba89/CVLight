@@ -38,6 +38,7 @@ set(PUBLIC_HDRS
     include/CVLight/color_temperature.h
     include/CVLight/utils.h
     include/CVLight/raw.h
+    include/CVLight/convert.h
     include/CVLight/rgb_linearize.h
     include/CVLight/hue_sat_map_correction.h
     include/CVLight/tone_mapping.h
@@ -50,6 +51,7 @@ set(SRCS
     src/color_temperature.cpp
     src/utils.cpp
     src/raw.cpp
+    src/convert.cpp
     src/rgb_linearize.cpp
     src/hue_sat_map_correction.cpp
     src/tone_mapping.cpp
@@ -69,10 +71,11 @@ set(SRCS_RAWLIGHT
     src/raw_light/raw_light.cpp
     #src/raw_light/dcraw.cpp
 )
-
+ 
 add_library(${PROJECT_NAME} ${PUBLIC_HDRS} ${SRCS} ${PUBLIC_HDRS_RAWLIGHT} ${SRCS_RAWLIGHT} ${SRCS_IMG_IO})
 set (PROGRAMS 
     src/kernels/convolv.cl
+    src/kernels/kernel_convert.cl
     src/kernels/demosaic_dfpd.cl #directional filtering posterior decision
     src/kernels/linearize.cl
     src/kernels/kernel_histogram.cl
