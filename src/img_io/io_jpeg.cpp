@@ -8,7 +8,7 @@ namespace cvl
 }
 #define _throwtj(action)  _throw(action, tjGetErrorStr2(tjInstance))
 
-JpegEncoder::JpegEncoder()
+JpegEncoder::JpegEncoder(napalm::Context & ctx) : m_convert(ctx), m_ctx(&ctx)
 {
 }
 
@@ -19,64 +19,73 @@ JpegEncoder::~JpegEncoder()
 void JpegEncoder::write(const std::string & fname,
                         napalm::Img & img, const ExifInfo & info)
 {
-
-    int chc = 4;
+    // todo: get form
+    int chc = 3;
     if (img.format.img_channel_format == napalm::IMG_CHANNEL_FORMAT_INTENSITY)
     {
         chc = 1;
     }
 
-
-    uint8_t * encode_buff = nullptr;
-    if (img.format.img_channel_format == napalm::IMG_CHANNEL_FORMAT_RGBA)
+    if (!m_buffer  || m_buffer->buff_size < img.img_size.area() * chc)
     {
-        if (img.format.data_type == napalm::DATA_TYPE_UNORM_INT16 ||
-            img.format.data_type == napalm::DATA_TYPE_UNSIGNED_INT16)
-        {
-            uint16_t * tmp_buff = nullptr;
-            if ((img.mem_flag & napalm::MEM_FLAG_ALLOC_HOST_PTR) != 0)
-            {
-                tmp_buff = (uint16_t*)img.map();
-            }
-            else
-            {
-                m_tmp.resize(img.img_size.area() * chc * 2);
-                img.read(m_tmp.data());
-                tmp_buff = m_tmp.data();
-            }
-            m_data.resize(img.img_size.area() * chc);
-            for (size_t i = 0; i < img.img_size.area(); ++i)
-            {
-                m_data[i * chc + 0] = (uint8_t)(tmp_buff[i * chc + 0] / 65535.0f * 255.0f);
-                if (chc > 1)
-                {
-                    m_data[i * chc + 1] = (uint8_t)(tmp_buff[i * chc + 1] / 65535.0f * 255.0f);
-                    m_data[i * chc + 2] = (uint8_t)(tmp_buff[i * chc + 2] / 65535.0f * 255.0f);
-                }
-            }
-            if ((img.mem_flag & napalm::MEM_FLAG_ALLOC_HOST_PTR) != 0)
-            {
-                img.unmap();
-            }
-            encode_buff = m_data.data();
-        }
-        else if (img.format.data_type == napalm::DATA_TYPE_UNORM_INT8 ||
-                 img.format.data_type == napalm::DATA_TYPE_UNSIGNED_INT8)
-        {
-            if ((img.mem_flag & napalm::MEM_FLAG_ALLOC_HOST_PTR) != 0)
-            {
-                encode_buff = (uint8_t*)img.map();
-            }
-            else
-            {
-                m_data.resize(img.img_size.area() * chc);
-                img.read(m_data.data());
-                encode_buff = m_data.data();
-            }
-        }
-        else
-            assert(false && "Unknown image format!");
+        m_buffer.reset(m_ctx->createBuffer(img.img_size.area() * chc,
+            napalm::MEM_FLAG_ALLOC_HOST_PTR | napalm::MEM_FLAG_READ_WRITE));
     }
+
+    m_convert.convertToBuffer(img, *m_buffer, cvl::CONVERT_IMG_TO_BUFFER_RGB8);
+
+    
+
+    uint8_t * encode_buff = (uint8_t*)m_buffer->map();
+    //if (img.format.img_channel_format == napalm::IMG_CHANNEL_FORMAT_RGBA)
+    //{
+    //    if (img.format.data_type == napalm::DATA_TYPE_UNORM_INT16 ||
+    //        img.format.data_type == napalm::DATA_TYPE_UNSIGNED_INT16)
+    //    {
+    //        uint16_t * tmp_buff = nullptr;
+    //        if ((img.mem_flag & napalm::MEM_FLAG_ALLOC_HOST_PTR) != 0)
+    //        {
+    //            tmp_buff = (uint16_t*)img.map();
+    //        }
+    //        else
+    //        {
+    //            m_tmp.resize(img.img_size.area() * chc * 2);
+    //            img.read(m_tmp.data());
+    //            tmp_buff = m_tmp.data();
+    //        }
+    //        m_data.resize(img.img_size.area() * chc);
+    //        for (size_t i = 0; i < img.img_size.area(); ++i)
+    //        {
+    //            m_data[i * chc + 0] = (uint8_t)(tmp_buff[i * chc + 0] / 65535.0f * 255.0f);
+    //            if (chc > 1)
+    //            {
+    //                m_data[i * chc + 1] = (uint8_t)(tmp_buff[i * chc + 1] / 65535.0f * 255.0f);
+    //                m_data[i * chc + 2] = (uint8_t)(tmp_buff[i * chc + 2] / 65535.0f * 255.0f);
+    //            }
+    //        }
+    //        if ((img.mem_flag & napalm::MEM_FLAG_ALLOC_HOST_PTR) != 0)
+    //        {
+    //            img.unmap();
+    //        }
+    //        encode_buff = m_data.data();
+    //    }
+    //    else if (img.format.data_type == napalm::DATA_TYPE_UNORM_INT8 ||
+    //             img.format.data_type == napalm::DATA_TYPE_UNSIGNED_INT8)
+    //    {
+    //        if ((img.mem_flag & napalm::MEM_FLAG_ALLOC_HOST_PTR) != 0)
+    //        {
+    //            encode_buff = (uint8_t*)img.map();
+    //        }
+    //        else
+    //        {
+    //            m_data.resize(img.img_size.area() * chc);
+    //            img.read(m_data.data());
+    //            encode_buff = m_data.data();
+    //        }
+    //    }
+    //    else
+    //        assert(false && "Unknown image format!");
+    //}
     
 
 #define DEFAULT_SUBSAMP  TJSAMP_444
@@ -93,7 +102,7 @@ void JpegEncoder::write(const std::string & fname,
     tjhandle tjInstance;
     if ((tjInstance = tjInitCompress()) == NULL)
         _throwtj("initializing compressor");
-    int  pixelFormat = TJPF_RGBX;
+    int  pixelFormat = TJPF_RGB;
     int flags = 0;
     if (tjCompress2(tjInstance, encode_buff, width, 0, height, pixelFormat,
                     &jpegBuf, &jpegSize, outSubsamp, outQual, flags) < 0)
@@ -109,6 +118,7 @@ void JpegEncoder::write(const std::string & fname,
     tjDestroy(tjInstance);  tjInstance = NULL;
     fclose(jpegFile);  jpegFile = NULL;
     tjFree(jpegBuf);  jpegBuf = NULL;
+    m_buffer->unmap();
 }
 
 void JpegEncoder::write(const std::string & fname, 

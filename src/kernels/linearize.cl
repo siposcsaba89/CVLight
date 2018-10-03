@@ -70,15 +70,16 @@ void linearize_with_lut(
     global ushort * lut,
     int lut_size,
     int x, int y,
-    int w, int h)
+    int w, int h,
+    int max_val)
 {
     int i = get_global_id(0) + x;
     int j = get_global_id(1) + y;
     if (i < x + w && j < y + h)
     {
-        ushort orig_c = (ushort)(read_imagef(img, (int2)(i, j)).x * 65535.0f);
+        ushort orig_c = (ushort)(read_imagef(img, (int2)(i, j)).x * max_val);
         
-        float orig_color = lut[orig_c < lut_size? orig_c : lut_size - 1] / 65535.0f;
+        float orig_color = lut[orig_c < lut_size? orig_c : lut_size - 1] / (float)max_val;
         float clr = orig_color * scale - black_level;
         write_imagef(img_out, (int2)(i - x, j - y), clamp(clr, 0.0f, 1.0f));
     }

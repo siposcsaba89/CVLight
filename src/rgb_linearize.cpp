@@ -62,8 +62,9 @@ namespace cvl
             1.0f / (linearize_info.white_level - black_level);
 
         black_level *= scale;
-
-        scale *= 65535;
+        int bit_size = napalm::bitSize(input->format.data_type);
+        int32_t max_val = ((1 << bit_size) - 1);
+        scale *= max_val;
 
         int32_t w = linearize_info.active_area.w;
         int32_t h = linearize_info.active_area.h;
@@ -79,7 +80,8 @@ namespace cvl
                 lut,
                 int32_t(linearize_info.linearization_table.size()),
                 linearize_info.active_area.x, linearize_info.active_area.y,
-                linearize_info.active_area.w, linearize_info.active_area.h);
+                linearize_info.active_area.w, linearize_info.active_area.h,
+                max_val);
         }
         else
         {
