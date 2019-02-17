@@ -443,38 +443,11 @@ float exposureTone(float x, float exposure)
 kernel void dfpd_demosaic_image_image_avalue_kernel(
     read_only image2d_t bayer_in,
     write_only image2d_t rgb_out,
-     int bayer_pattern, int w, int h
-    
-    //global const float * T_RGB_cam
-
-    //hue sat map params
-    //read_only image3d_t hue_sat_map,
-    //const int hue_division,
-    //const int sat_division,
-    //const int val_division,
-    //
-    ////exposure curve params
-    //float white,
-    //float black,
-    //float min_black,
-    //
-    ////look table params
-    //read_only image3d_t look_table,
-    //const int look_hue_division,
-    //const int look_sat_division,
-    //const int look_val_division,
-    //
-    ////tone mapping
-    //float exposure_tone,
-    //read_only image1d_t tone_mapping_table,
-    //int table_size,
-    //
-    ////final image
-    //global const float * T_Final_RGB
-    )
+    int bayer_pattern,
+    int w,
+    int h)
 {
-    
-    int ii = get_global_id(0);//blockDim.x * blockIdx.x + threadIdx.x;
+    int ii = get_global_id(0);
     int jj = get_global_id(1);
 
     //if (ii == 0 && jj == 0)
@@ -559,121 +532,68 @@ kernel void dfpd_demosaic_image_image_avalue_kernel(
                 G_v[i + j * s_w] / 65535.0f,
                 B[i + j * s_w] / 65535.0f,
                 1.0f));
-
-        //float4 rgb = (float4)(
-        //    clamp((T_RGB_cam[0] * R[i + j * s_w] + T_RGB_cam[1] * G_v[i + j * s_w] + T_RGB_cam[2] * B[i + j * s_w]) / 65535.0f, 0.0f, 1.0f),
-        //    clamp((T_RGB_cam[3] * R[i + j * s_w] + T_RGB_cam[4] * G_v[i + j * s_w] + T_RGB_cam[5] * B[i + j * s_w]) / 65535.0f, 0.0f, 1.0f),
-        //    clamp((T_RGB_cam[6] * R[i + j * s_w] + T_RGB_cam[7] * G_v[i + j * s_w] + T_RGB_cam[8] * B[i + j * s_w]) / 65535.0f, 0.0f, 1.0f),
-        //    1.0f);
-        //
-        //
-        ////hue sat correction
-        //rgb = hue_sat_correction(hue_sat_map, hue_division, sat_division, val_division, rgb);
-        //
-        ////exposure curv
-        //rgb.x = exposureRamp(rgb.x, white, black, min_black);
-        //rgb.y = exposureRamp(rgb.y, white, black, min_black);
-        //rgb.z = exposureRamp(rgb.z, white, black, min_black);
-        //
-        ////look table
-        //rgb = hue_sat_correction(look_table, look_hue_division, look_sat_division, look_val_division, rgb);
-        //
-        ////tone mapping
-        //const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
-        //    CLK_ADDRESS_CLAMP_TO_EDGE |
-        //    CLK_FILTER_LINEAR;
-        //rgb.x = exposureTone(rgb.x, exposure_tone);
-        //rgb.x = read_imagef(tone_mapping_table, samplerA, rgb.x * (table_size - 1.0f) + 0.5f).x;
-        //rgb.y = exposureTone(rgb.y, exposure_tone);
-        //rgb.y = read_imagef(tone_mapping_table, samplerA, rgb.y * (table_size - 1.0f) + 0.5f).x;
-        //rgb.z = exposureTone(rgb.z, exposure_tone);
-        //rgb.z = read_imagef(tone_mapping_table, samplerA, rgb.z * (table_size - 1.0f) + 0.5f).x;
-        //
-        //
-        ////final conversion
-        //rgb = (float4)(
-        //    clamp(T_Final_RGB[0] * rgb.x + T_Final_RGB[1] * rgb.y + T_Final_RGB[2] * rgb.z, 0.0f, 1.0f),
-        //    clamp(T_Final_RGB[3] * rgb.x + T_Final_RGB[4] * rgb.y + T_Final_RGB[5] * rgb.z, 0.0f, 1.0f),
-        //    clamp(T_Final_RGB[6] * rgb.x + T_Final_RGB[7] * rgb.y + T_Final_RGB[8] * rgb.z, 0.0f, 1.0f),
-        //    1.0f);
-
-        ////apply srgb gamma
-        //write_imagef(rgb_out,
-        //    (int2)(ii, jj) ,
-        //    (float4)(
-        //        GammaCompress_sRGB(rgb.x),
-        //        GammaCompress_sRGB(rgb.y),
-        //        GammaCompress_sRGB(rgb.z),
-        //        1.0f));
-                
-        //write_imagef(rgb_out,
-        //    (int2)(ii, jj) ,
-        //    (float4)(1.0f,1.0f,1.0f,1.0f));
     }
 }
-//__global__ void dfpd_demosaic_alphabuffer_tobuffer_kernel(const uint8_t * bayer_in, const uint8_t * alpha_in, int bayer_pattern, uint8_t * out, int w, int h)
-//{
-//    int ii = blockDim.x * blockIdx.x + threadIdx.x;
-//    int jj = blockDim.y * blockIdx.y + threadIdx.y;
-//
-//    __shared__ uint8_t bayer[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
-//    __shared__ uint8_t G_h[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
-//    __shared__ float D_h[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
-//    __shared__ float D_v[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
-//    __shared__ uint8_t G_v[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
-//    __shared__ uint8_t R[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
-//    __shared__ uint8_t B[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
-//
-//    const int s_w = THREADS_PER_BLOCK + 8;
-//
-//    loadDataFromBuffer(bayer, bayer_in, jj, ii, w, h, s_w);
-//
-//    demosaic_dfpd(bayer, bayer_pattern,
-//        R, B, G_v, G_h,
-//        D_v, D_h, w, h, s_w);
-//
-//    int i = threadIdx.x + 4;
-//    int j = threadIdx.y + 4;
-//
-//    if (jj < h && ii < w)
-//    {
-//        out[(jj * w + ii) * 4 + 0] = R[i + j * s_w];
-//        out[(jj * w + ii) * 4 + 1] = G_v[i + j * s_w];
-//        out[(jj * w + ii) * 4 + 2] = B[i + j * s_w];
-//        out[(jj * w + ii) * 4 + 3] = alpha_in[jj * w + ii];
-//    }
-//}
-//__global__ void dfpd_demosaic_alphavalue_tobuffer_kernel(const uint8_t * bayer_in, const uint8_t alpha_in, int bayer_pattern, uint8_t * out, int w, int h)
-//{
-//    int ii = blockDim.x * blockIdx.x + threadIdx.x;
-//    int jj = blockDim.y * blockIdx.y + threadIdx.y;
-//
-//    __shared__ uint8_t bayer[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
-//    __shared__ uint8_t G_h[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
-//    __shared__ float D_h[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
-//    __shared__ float D_v[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
-//    __shared__ uint8_t G_v[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
-//    __shared__ uint8_t R[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
-//    __shared__ uint8_t B[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
-//
-//    const int s_w = THREADS_PER_BLOCK + 8;
-//
-//    loadDataFromBuffer(bayer, bayer_in, jj, ii, w, h, s_w);
-//
-//    demosaic_dfpd(bayer, bayer_pattern,
-//        R, B, G_v, G_h,
-//        D_v, D_h, w, h, s_w);
-//
-//    int i = threadIdx.x + 4;
-//    int j = threadIdx.y + 4;
-//
-//    if (jj < h && ii < w)
-//    {
-//        out[(jj * w + ii) * 4 + 0] = R[i + j * s_w];
-//        out[(jj * w + ii) * 4 + 1] = G_v[i + j * s_w];
-//        out[(jj * w + ii) * 4 + 2] = B[i + j * s_w];
-//        out[(jj * w + ii) * 4 + 3] = alpha_in;
-//    }
-//
-//}
+
+kernel void sub_sampling_demosaic_image(
+    read_only image2d_t bayer_in,
+    write_only image2d_t rgb_out,
+    write_only image2d_t bayer_from_rgb_out,
+    int bayer_pattern,
+    int w,
+    int h)
+{
+    int ii = get_global_id(0);
+    int jj = get_global_id(1);
+
+    const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
+        CLK_ADDRESS_CLAMP_TO_EDGE |
+        CLK_FILTER_NEAREST;
+
+    float va00 = read_imagef(bayer_in, samplerA, (float2)(ii * 2 + 0.5f, jj * 2 + 0.5f)).x;
+    float va01 = read_imagef(bayer_in, samplerA, (float2)(ii * 2 + 1.5f, jj * 2 + 0.5f)).x;
+    float va10 = read_imagef(bayer_in, samplerA, (float2)(ii * 2 + 0.5f, jj * 2 + 1.5f)).x;
+    float va11 = read_imagef(bayer_in, samplerA, (float2)(ii * 2 + 1.5f, jj * 2 + 1.5f)).x;
+
+    float4 res;
+    res.w = 1.0f;
+    if (isRed(jj * 2, ii * 2, bayer_pattern)) // RGGB
+    {
+        res.x = va00;
+        res.y = (va01 + va10) / 2.0f;
+        res.z = va11;
+    }
+    else if (isBlue(jj * 2, ii * 2, bayer_pattern)) // BGGR
+    {
+        res.z = va00;
+        res.y = (va01 + va10) / 2.0f;
+        res.x = va11;
+    }
+    else if (isRed(jj * 2, ii * 2 + 1, bayer_pattern)) // GRBG
+    {
+        res.x = va01;
+        res.y = (va00 + va11) / 2.0f;
+        res.z = va10;
+    }
+    else // GBRG
+    {
+        res.z = va01;
+        res.y = (va00 + va11) / 2.0f;
+        res.x = va10;
+    }
+    write_imagef(rgb_out, (int2)(ii, jj), res);
+
+    float bayer_val = res.y;
+    if (isRed(jj, ii, bayer_pattern)) // RGGB
+    {
+        bayer_val = res.x;
+    }
+    else if (isBlue(jj, ii , bayer_pattern)) // BGGR
+    {
+        bayer_val = res.z;
+    }
+
+    write_imagef(bayer_from_rgb_out, (int2)(ii, jj), bayer_val);
+}
+
 

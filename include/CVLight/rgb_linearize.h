@@ -4,6 +4,9 @@
 #include <memory>
 #include <napalm/napalm.h>
 #include "CVLight/raw.h"
+
+//#define DATA_COLLECTION_ENABLED
+
 namespace cvl
 {
     enum DemosaicMethod : int32_t
@@ -48,5 +51,9 @@ namespace cvl
         class Private;
         std::unique_ptr<Private> m_private;
         napalm::Context & m_ctx;
+#ifdef DATA_COLLECTION_ENABLED
+    public:
+        std::string m_next_data_name;
+#endif
     };
 }
