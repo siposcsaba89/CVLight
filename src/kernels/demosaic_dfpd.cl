@@ -229,26 +229,30 @@ inline void loadDataFromImage(local ushort * bayer, read_only image2d_t bayer_in
     int loc_id_x = get_local_id(0);
     int loc_id_y = get_local_id(1);
 
+    const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
+        CLK_ADDRESS_CLAMP_TO_EDGE |
+        CLK_FILTER_NEAREST;
+
     if (jj >= 4 && ii >= 4 && (jj - 4) < h && (ii - 4) < w) // loading 16 x 16 uper left coorner
     {
         //bayer[loc_id_x + loc_id_y * (s_w)] = bayer_in[(jj - 4) * w + (ii - 4)];
         bayer[loc_id_x + loc_id_y * (s_w)] = 
-        read_imagef(bayer_in, (int2)(ii - 4, jj -4)).x * 65535.0f;
+        read_imagef(bayer_in, samplerA, (float2)(ii - 4, jj -4)).x * 65535.0f;
     }
     if (loc_id_x < 8 && jj >= 4 && (jj - 4) < h && (ii - 4 + THREADS_PER_BLOCK) < w) // loading 16 * 8 upper right corner
     {
         bayer[(loc_id_x + THREADS_PER_BLOCK) + loc_id_y * (s_w)] = 
-        read_imagef(bayer_in, (int2)(ii - 4 + THREADS_PER_BLOCK, jj - 4)).x * 65535.0f;
+        read_imagef(bayer_in, samplerA, (float2)(ii - 4 + THREADS_PER_BLOCK, jj - 4)).x * 65535.0f;
     }
     if (loc_id_y < 8 && ii >= 4 && (ii - 4) < w && (jj - 4 + THREADS_PER_BLOCK) < h) // loading 8 * 16 lower left corner
     {
         bayer[loc_id_x + (loc_id_y + THREADS_PER_BLOCK) * (s_w)] = 
-        read_imagef(bayer_in, (int2)(ii - 4, jj - 4 + THREADS_PER_BLOCK)).x * 65535.0f;
+        read_imagef(bayer_in, samplerA, (float2)(ii - 4, jj - 4 + THREADS_PER_BLOCK)).x * 65535.0f;
     }
     if (loc_id_x < 8 && loc_id_y < 8 && (jj - 4 + THREADS_PER_BLOCK) < h && (ii - 4 + THREADS_PER_BLOCK) < w) // loading 8 * 8 lower right corner
     {
         bayer[(loc_id_x + THREADS_PER_BLOCK) + (loc_id_y + THREADS_PER_BLOCK) * (s_w)] = 
-        read_imagef(bayer_in, (int2)(ii - 4 + THREADS_PER_BLOCK, jj - 4 + THREADS_PER_BLOCK)).x * 65535.0f;
+        read_imagef(bayer_in, samplerA, (float2)(ii - 4 + THREADS_PER_BLOCK, jj - 4 + THREADS_PER_BLOCK)).x * 65535.0f;
     }
     barrier(CLK_LOCAL_MEM_FENCE);
 

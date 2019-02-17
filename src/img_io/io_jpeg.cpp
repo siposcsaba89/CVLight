@@ -89,11 +89,11 @@ void JpegEncoder::write(const std::string & fname,
     
 
 #define DEFAULT_SUBSAMP  TJSAMP_444
-#define DEFAULT_QUALITY  95
+#define DEFAULT_QUALITY  20
     /* Output image format is JPEG.  Compress the uncompressed image. */
     unsigned char *jpegBuf = NULL;  /* Dynamically allocate the JPEG buffer */
     unsigned long jpegSize = 0;
-    int outQual = 95; ///1-100 
+    int outQual = 99; ///1-100 
     if (outQual < 0)
         outQual = DEFAULT_QUALITY;
 

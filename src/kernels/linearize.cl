@@ -9,7 +9,8 @@ void linearize(read_only image2d_t img,write_only image2d_t img_out, float black
     int j = get_global_id(1) + y;
     if (i < x + w && j < y + h)
     {
-        float clr = read_imagef(img, (int2)(i, j)).x * scale - black_level;
+        const sampler_t img_sampler = CLK_NORMALIZED_COORDS_FALSE | CLK_ADDRESS_CLAMP_TO_EDGE | CLK_FILTER_NEAREST;
+        float clr = read_imagef(img, img_sampler, (float2)(i, j)).x * scale - black_level;
         write_imagef(img_out, (int2)(i - x, j - y), clamp(clr, 0.0f, 1.0f));
     }
     
@@ -34,7 +35,9 @@ void linearize_reorder(read_only image2d_t img, write_only image2d_t img_out, fl
 
                 if (i + l < x + w && j + k < y + h)
                 {
-                    float clr = read_imagef(img, (int2)(i + l, j + k)).x * scale - black_level;
+                    const sampler_t img_sampler = CLK_NORMALIZED_COORDS_FALSE | CLK_ADDRESS_CLAMP_TO_EDGE | CLK_FILTER_NEAREST;
+
+                    float clr = read_imagef(img, img_sampler, (float2)(i + l, j + k)).x * scale - black_level;
                     ////clr = 1.0f;
                     uchar color = bayer_pattern_matrix[((j + k) % bpms_y) * bpms_x + ((i + l) % bpms_x)];
                     if (color == 0)
@@ -77,7 +80,9 @@ void linearize_with_lut(
     int j = get_global_id(1) + y;
     if (i < x + w && j < y + h)
     {
-        ushort orig_c = (ushort)(read_imagef(img, (int2)(i, j)).x * max_val);
+        const sampler_t img_sampler = CLK_NORMALIZED_COORDS_FALSE | CLK_ADDRESS_CLAMP_TO_EDGE | CLK_FILTER_NEAREST;
+
+        ushort orig_c = (ushort)(read_imagef(img, img_sampler, (float2)(i, j)).x * max_val);
         
         float orig_color = lut[orig_c < lut_size? orig_c : lut_size - 1] / (float)max_val;
         float clr = orig_color * scale - black_level;
