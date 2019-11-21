@@ -32,7 +32,13 @@ void JpegEncoder::write(const std::string & fname,
             napalm::MEM_FLAG_ALLOC_HOST_PTR | napalm::MEM_FLAG_READ_WRITE));
     }
 
+    if (img.mem_flag && napalm::MEM_FLAG_CREATE_GL_SHARED)
+        img.mapGLImage();
+    
     m_convert.convertToBuffer(img, *m_buffer, cvl::CONVERT_IMG_TO_BUFFER_RGB8);
+    
+    if (img.mem_flag && napalm::MEM_FLAG_CREATE_GL_SHARED)
+        img.unmapGLImage();
 
     
 
