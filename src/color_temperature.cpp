@@ -1,8 +1,4 @@
-#include "..\include\CVLight\color_temperature.h"
-#include "..\include\CVLight\color_temperature.h"
-#include "..\include\CVLight\color_temperature.h"
-#include "..\include\CVLight\color_temperature.h"
-#include "CVLight/color_temperature.h"
+#include <CVLight/color_temperature.h>
 
 namespace cvl
 {

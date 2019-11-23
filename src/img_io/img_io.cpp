@@ -1,5 +1,4 @@
-#include "..\..\include\CVLight\img_io.h"
-#include "CVLight/img_io.h"
+#include <CVLight/img_io.h>
 #include "io_jpeg.h"
 
 namespace cvl
