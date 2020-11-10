@@ -2,7 +2,7 @@ include(CMakeFindDependencyMacro)
 find_dependency(Eigen3 CONFIG)
 find_dependency(plutils)
 find_dependency(napalm)
-find_dependency(libjpeg-turbo CONFIG)
+find_dependency(JPEG)
 set(Boost_USE_STATIC_LIBS        OFF) # only find static libs
 set(Boost_USE_MULTITHREADED      ON)
 set(Boost_USE_STATIC_RUNTIME    OFF)

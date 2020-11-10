@@ -21,7 +21,7 @@ if (NOT TARGET ::napalm)
     find_package(napalm REQUIRED)
 endif()
 
-find_package(libjpeg-turbo REQUIRED CONFIG)
+find_package(JPEG REQUIRED)
 find_package(Eigen3 REQUIRED CONFIG)
 find_package(dng_sdk REQUIRED)
 find_package(OpenCV REQUIRED)
@@ -122,10 +122,11 @@ target_link_libraries(${PROJECT_NAME}
         Boost::disable_autolinking
         Boost::dynamic_linking
         Boost::regex
-        jpeg::turbojpeg-static
-        jpeg::jpeg-static
         ::dng_sdk 
-        ${OpenCV_LIBRARIES})
+        JPEG::JPEG
+        ${OpenCV_LIBRARIES}
+        ${JPEG_LIBRARIES}
+        )
 
 include(GenerateExportHeader)
 generate_export_header(${PROJECT_NAME} EXPORT_FILE_NAME ${CMAKE_BINARY_DIR}/gen/${PROJECT_NAME}/${PROJECT_NAME}_export.h)
