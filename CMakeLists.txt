@@ -21,7 +21,7 @@ if (NOT TARGET ::napalm)
     find_package(napalm REQUIRED)
 endif()
 
-find_package(JPEG REQUIRED)
+find_package(libjpeg-turbo CONFIG REQUIRED)
 find_package(Eigen3 REQUIRED CONFIG)
 find_package(dng_sdk REQUIRED)
 find_package(OpenCV REQUIRED)
@@ -122,8 +122,8 @@ target_link_libraries(${PROJECT_NAME}
         Boost::disable_autolinking
         Boost::dynamic_linking
         Boost::regex
-        ::dng_sdk 
-        JPEG::JPEG
+        adobe::dng_sdk 
+        $<IF:$<TARGET_EXISTS:libjpeg-turbo::turbojpeg>,libjpeg-turbo::turbojpeg,libjpeg-turbo::turbojpeg-static>
         ${OpenCV_LIBRARIES}
         ${JPEG_LIBRARIES}
         )
