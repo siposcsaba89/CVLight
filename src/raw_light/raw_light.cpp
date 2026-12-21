@@ -1,4 +1,10 @@
 #include "raw_light/raw_light.h"
+#include <cassert>
+#include <cstring>
+#include <limits>
+#include <mutex>
+#include <new>
+#include <stdexcept>
 #include "dng_color_space.h"
 #include "dng_date_time.h"
 #include "dng_exceptions.h"
@@ -28,8 +34,80 @@ extern int main2(int argc, const char **argv);
 
 namespace rl
 {
+namespace
+{
+// process-global, refcounted initialization of the Adobe xmp sdk
+std::mutex g_xmp_sdk_mutex;
+int g_xmp_sdk_refs = 0;
+
+bool acquireXmpSdk()
+{
+    std::lock_guard<std::mutex> lock(g_xmp_sdk_mutex);
+    if (g_xmp_sdk_refs == 0)
+    {
+        try
+        {
+            dng_xmp_sdk::InitializeSDK();
+        }
+        catch (...)
+        {
+            return false;
+        }
+    }
+    ++g_xmp_sdk_refs;
+    return true;
+}
+
+void releaseXmpSdk()
+{
+    std::lock_guard<std::mutex> lock(g_xmp_sdk_mutex);
+    if (g_xmp_sdk_refs > 0 && --g_xmp_sdk_refs == 0)
+    {
+        try
+        {
+            dng_xmp_sdk::TerminateSDK();
+        }
+        catch (...)
+        {
+        }
+    }
+}
+
+// Preview selection shared by readPreview and getPreviewSize: the smallest primary
+// preview wider than preferred_width, otherwise the largest primary preview.
+// Returns -1 if there is no preview.
+int32_t selectPreviewIfd(const dng_info & info, int preferred_width)
+{
+    int32_t best_idx = -1;
+    int32_t best_w = std::numeric_limits<int32_t>::max();
+    int32_t largest_idx = -1;
+    int32_t largest_w = -1;
+    for (size_t i = 0; i < info.IFDCount(); ++i)
+    {
+        const dng_ifd * ifd = info.fIFD[i];
+        if (!ifd || !ifd->fPreviewInfo.fIsPrimary)
+            continue;
+        const int32_t w = ifd->Bounds().W();
+        if (w <= 0)
+            continue;
+        if (w > preferred_width && w < best_w)
+        {
+            best_w = w;
+            best_idx = int32_t(i);
+        }
+        if (w > largest_w)
+        {
+            largest_w = w;
+            largest_idx = int32_t(i);
+        }
+    }
+    return best_idx >= 0 ? best_idx : largest_idx;
+}
+}
+
 RawFileLoader::RawFileLoader()
 {
+    m_sdk_ref = acquireXmpSdk();
 
     //std::vector<const char *> args
     //{
@@ -44,10 +122,52 @@ RawFileLoader::RawFileLoader()
 
 void RawFileLoader::parse(const std::string & raw_file)
 {
+    // drop all state from a previous parse so nothing stale can be used
+    m_dng_negative.reset();
+    m_dng_info.reset();
+    m_dng_host.reset();
+    m_dng_stream.reset();
+    m_raw_buffer.clear();
+    m_raw_image = RawImage();
     m_raw_image.fname = raw_file;
+    m_status = STATUS_OK;
+    m_open_status = STATUS_OK;
 
-    dng_xmp_sdk::InitializeSDK();
+    if (!m_sdk_ref)
+        m_sdk_ref = acquireXmpSdk();
+    if (!m_sdk_ref)
+    {
+        m_status = STATUS_BAD_FORMAT;
+        return;
+    }
 
+    try
+    {
+        parseImpl(raw_file);
+    }
+    catch (const dng_exception & e)
+    {
+        m_status = (e.ErrorCode() == dng_error_open_file) ?
+            STATUS_FAILED_TO_OPEN : STATUS_BAD_FORMAT;
+    }
+    catch (const std::bad_alloc &)
+    {
+        m_status = STATUS_BAD_FORMAT;
+    }
+    catch (const std::exception &)
+    {
+        m_status = STATUS_BAD_FORMAT;
+    }
+    if (m_status != STATUS_OK)
+    {
+        // never leave a half parsed state around
+        m_dng_negative.reset();
+        m_dng_info.reset();
+    }
+}
+
+void RawFileLoader::parseImpl(const std::string & raw_file)
+{
     m_dng_stream.reset(new dng_file_stream(raw_file.c_str()));
 
     m_dng_host.reset(new  dng_host());
@@ -103,10 +223,8 @@ void RawFileLoader::parse(const std::string & raw_file)
         }
 
 
-        dng_read_image read_dng_image;
-
-        auto xmp = m_dng_host->Make_dng_xmp();
-
+        // (the unused Make_dng_xmp() result, which was leaked, was removed;
+        // dng_negative::Parse creates its own xmp)
         m_dng_negative.reset(m_dng_host->Make_dng_negative());
 
         //parse dng raw file
@@ -119,69 +237,65 @@ void RawFileLoader::parse(const std::string & raw_file)
 
 void RawFileLoader::readPreview(cv::Mat & preview_image, int preferred_width)
 {
-    int32_t best_preview_idx = -1; 
-    int32_t min_preview_size = std::numeric_limits<int32_t>::max();
-    for (size_t i = 0; i < m_dng_info->IFDCount(); ++i)
+    // on failure / no preview an empty image is returned
+    preview_image = cv::Mat();
+    if (!ready())
+        return;
+    try
     {
-        if (m_dng_info->fIFD[i]->fPreviewInfo.fIsPrimary)
+        const int32_t idx = selectPreviewIfd(*m_dng_info, preferred_width);
+        if (idx < 0)
+            return;
+        const dng_ifd * ifd = m_dng_info->fIFD[idx];
+        if (ifd->fSamplesPerPixel < 3 || ifd->PixelType() != ttByte)
+            return;
+
+        std::unique_ptr<dng_image> image(m_dng_host->Make_dng_image(
+            ifd->Bounds(),
+            ifd->fSamplesPerPixel, ifd->PixelType()));
+        if (!image)
+            return;
+
+        const_cast<dng_ifd*>(ifd)->ReadImage(*m_dng_host, *m_dng_stream, *image);
+
+        dng_const_tile_buffer dng_buffer_rgb(*image, image->Bounds());
+
+        cv::Mat result(dng_buffer_rgb.Area().H(), dng_buffer_rgb.Area().W(), CV_8UC3);
+
+        for (int j = 0; j < result.rows; ++j)
         {
-            if (m_dng_info->fIFD[i]->Bounds().r > preferred_width)
+            for (int i = 0; i < result.cols; ++i)
             {
-                if (min_preview_size > m_dng_info->fIFD[i]->Bounds().r)
-                {
-                    min_preview_size = m_dng_info->fIFD[i]->Bounds().r;
-                    best_preview_idx = int(i);
-                }
+                auto & color = result.at<cv::Vec3b>(j, i);
+                color[0] = *dng_buffer_rgb.ConstPixel_uint8(j + dng_buffer_rgb.Area().t, i + dng_buffer_rgb.Area().l, 0);
+                color[1] = *dng_buffer_rgb.ConstPixel_uint8(j + dng_buffer_rgb.Area().t, i + dng_buffer_rgb.Area().l, 1);
+                color[2] = *dng_buffer_rgb.ConstPixel_uint8(j + dng_buffer_rgb.Area().t, i + dng_buffer_rgb.Area().l, 2);
             }
         }
+        preview_image = result;
     }
-
-    auto ifd = m_dng_info->fIFD[best_preview_idx];
-
-    dng_image * image = m_dng_host->Make_dng_image(
-        ifd->Bounds(),
-        ifd->fSamplesPerPixel, ifd->PixelType());
-
-    ifd->ReadImage(*m_dng_host, *m_dng_stream, *image);
-
-    dng_const_tile_buffer dng_buffer_rgb(*image, image->Bounds());
-
-    preview_image = cv::Mat(dng_buffer_rgb.Area().b, dng_buffer_rgb.Area().r, CV_8UC3);
-
-    for (int j = 0; j < preview_image.rows; ++j)
+    catch (const dng_exception &)
     {
-        for (int i = 0; i < preview_image.cols; ++i)
-        {
-            auto & color = preview_image.at<cv::Vec3b>(j, i);
-            color[0] = *dng_buffer_rgb.ConstPixel_uint8(j, i, 0);
-            color[1] = *dng_buffer_rgb.ConstPixel_uint8(j, i, 1);
-            color[2] = *dng_buffer_rgb.ConstPixel_uint8(j, i, 2);
-        }
+        preview_image = cv::Mat();
+    }
+    catch (const std::bad_alloc &)
+    {
+        preview_image = cv::Mat();
     }
 }
 
 void RawFileLoader::getPreviewSize(int & w, int & h, int preferred_width)
 {
-    int32_t best_preview_idx = -1;
-    int32_t min_preview_size = std::numeric_limits<int32_t>::max();
-    for (size_t i = 0; i < m_dng_info->IFDCount(); ++i)
-    {
-        if (m_dng_info->fIFD[i]->fPreviewInfo.fIsPrimary)
-        {
-            //if (m_dng_info->fIFD[i]->Bounds().r > preferred_width)
-            {
-                if (min_preview_size > m_dng_info->fIFD[i]->Bounds().r)
-                {
-                    min_preview_size = m_dng_info->fIFD[i]->Bounds().r;
-                    best_preview_idx = int(i);
-                }
-            }
-        }
-    }
-
-    auto ifd = m_dng_info->fIFD[best_preview_idx];
-    w = ifd->Bounds().r;
-    h = ifd->Bounds().b;
+    w = 0;
+    h = 0;
+    if (!ready())
+        return;
+    const int32_t idx = selectPreviewIfd(*m_dng_info, preferred_width);
+    if (idx < 0)
+        return;
+    const dng_ifd * ifd = m_dng_info->fIFD[idx];
+    w = ifd->Bounds().W();
+    h = ifd->Bounds().H();
 }
 
 
@@ -193,8 +307,25 @@ double GammaCompress_sRGB(double linear)
         : (1.055 * pow(linear, 1.0 / 1.7) - 0.055);
 }
 
-const RawImage & RawFileLoader::open(napalm::Context * ctx)
+bool RawFileLoader::ready() const
 {
+    return m_status == STATUS_OK && m_dng_negative && m_dng_host &&
+        m_dng_stream && m_dng_info;
+}
+
+RawFileLoaderStatus RawFileLoader::openImpl(napalm::Context * ctx)
+{
+    if (!ready())
+        return m_status != STATUS_OK ? m_status : STATUS_BAD_FORMAT; // parse failed / not called
+
+    // reset everything from a previous open() (keep file name)
+    {
+        std::string fname = m_raw_image.fname;
+        m_raw_image = RawImage();
+        m_raw_image.fname = fname;
+        m_raw_buffer.clear();
+    }
+
     dng_host & host = *m_dng_host;
     dng_stream & stream = *m_dng_stream;
     dng_info & info = *m_dng_info;
@@ -323,17 +454,50 @@ const RawImage & RawFileLoader::open(napalm::Context * ctx)
 #endif
 
 #endif
-        auto * mi = m_dng_negative->GetMosaicInfo();
+        // Non-CFA (linear raw) DNGs have no mosaic info; they are not supported.
+        const auto * mi = m_dng_negative->GetMosaicInfo();
+        if (!raw_img || !mi || !mi->IsColorFilterArray())
+            return STATUS_BAD_FORMAT;
+
         dng_const_tile_buffer dng_buffer(*raw_img, raw_img->Bounds());
-        if (dng_buffer.fPixelType == ttShort)
+        const int32_t buf_w = dng_buffer.Area().W();
+        const int32_t buf_h = dng_buffer.Area().H();
+        if (buf_w <= 0 || buf_h <= 0 || dng_buffer.fPlanes != 1)
+            return STATUS_BAD_FORMAT;
+        if (dng_buffer.fPixelType != ttShort && dng_buffer.fPixelType != ttByte)
+            return STATUS_BAD_FORMAT; // unsupported pixel type, don't leave stale data
+
         {
-            m_raw_image.img_data = (const uint8_t*)dng_buffer.ConstPixel_uint16(0, 0);
-            m_raw_image.mosaic_info.data_format = napalm::DATA_TYPE_UNORM_INT16;
-        }
-        else if (dng_buffer.fPixelType == ttByte)
-        {
-            m_raw_image.img_data = (const uint8_t*)dng_buffer.ConstPixel_uint8(0, 0);
-            m_raw_image.mosaic_info.data_format = napalm::DATA_TYPE_UNORM_INT8;
+            const size_t px_size = dng_buffer.fPixelType == ttShort ? 2 : 1;
+            const uint8_t * src0 = (const uint8_t*)dng_buffer.ConstPixel(
+                dng_buffer.Area().t, dng_buffer.Area().l, 0);
+            if (dng_buffer.fColStep == 1 && dng_buffer.fRowStep == buf_w)
+            {
+                // already tightly packed w*h
+                m_raw_buffer.clear();
+                m_raw_image.img_data = src0;
+            }
+            else
+            {
+                // copy into a tightly packed buffer
+                m_raw_buffer.resize(size_t(buf_w) * size_t(buf_h) * px_size);
+                for (int32_t j = 0; j < buf_h; ++j)
+                {
+                    uint8_t * dst = m_raw_buffer.data() + size_t(j) * buf_w * px_size;
+                    const uint8_t * src = src0 +
+                        int64_t(j) * dng_buffer.fRowStep * int64_t(px_size);
+                    if (dng_buffer.fColStep == 1)
+                        memcpy(dst, src, size_t(buf_w) * px_size);
+                    else
+                        for (int32_t i = 0; i < buf_w; ++i)
+                            memcpy(dst + size_t(i) * px_size,
+                                src + int64_t(i) * dng_buffer.fColStep * int64_t(px_size),
+                                px_size);
+                }
+                m_raw_image.img_data = m_raw_buffer.data();
+            }
+            m_raw_image.mosaic_info.data_format = dng_buffer.fPixelType == ttShort ?
+                napalm::DATA_TYPE_UNORM_INT16 : napalm::DATA_TYPE_UNORM_INT8;
         }
         m_raw_image.bounds = cvl::Rect2i(dng_buffer.Area().l, dng_buffer.Area().t,
             dng_buffer.Area().r, dng_buffer.Area().b);
@@ -475,9 +639,16 @@ const RawImage & RawFileLoader::open(napalm::Context * ctx)
 
             }
 
-            if (prof.T_CameraCalibrations.size() == 0)
+            if (prof.T_ColorMatrices.empty() || prof.calibration_temperatures.empty())
             {
-                prof.T_CameraCalibrations.resize(2, Eigen::Matrix3f::Identity());
+                // profile without usable color matrix, skip it
+                continue;
+            }
+            if (prof.T_CameraCalibrations.size() < prof.T_ColorMatrices.size())
+            {
+                prof.T_CameraCalibrations.resize(
+                    std::max<size_t>(2, prof.T_ColorMatrices.size()),
+                    Eigen::Matrix3f::Identity());
             }
 
             prof.total_baseline_exposure =
@@ -490,7 +661,9 @@ const RawImage & RawFileLoader::open(napalm::Context * ctx)
             
             prof.T_ColorMatrices[0] = prof.T_AB * prof.T_CameraCalibrations[0] * prof.T_ColorMatrices[0];
             
-            if (prof.T_ColorMatrices.size() == 1 || prof.calibration_temperatures[0] <= 0.0f)
+            // unknown illuminant (temperature <= 0) on either side -> treat as single-illuminant profile
+            if (prof.T_ColorMatrices.size() == 1 || prof.calibration_temperatures.size() < 2 ||
+                prof.calibration_temperatures[0] <= 0.0f || prof.calibration_temperatures[1] <= 0.0f)
             {
                 prof.calibration_temperatures.resize(2, 5000.0f);
                 prof.calibration_temperatures[0] = 5000.0f;
@@ -520,10 +693,12 @@ const RawImage & RawFileLoader::open(napalm::Context * ctx)
                 {
                     std::swap(prof.calibration_temperatures[0], prof.calibration_temperatures[1]);
                     std::swap(prof.T_ColorMatrices[0], prof.T_ColorMatrices[1]);
-                    if (!prof.T_ForwardMatrices.empty())
+                    if (prof.T_ForwardMatrices.size() >= 2)
                         std::swap(prof.T_ForwardMatrices[0], prof.T_ForwardMatrices[1]);
                     //std::swap(prof.T_RM[0], prof.T_RM[1]);
                     std::swap(prof.T_CameraCalibrations[0], prof.T_CameraCalibrations[1]);
+                    if (prof.hue_sat_map.size() >= 2)
+                        std::swap(prof.hue_sat_map[0], prof.hue_sat_map[1]);
                 }
             
             }
@@ -615,7 +790,7 @@ const RawImage & RawFileLoader::open(napalm::Context * ctx)
        
 
 
-        auto & mmi = m_raw_image.mosaic_info;
+        auto & mmi = m_raw_image.mosaic_info; // mi was validated (non-null CFA) above
         if (mi->fCFAPatternSize.v > 2 || mi->fCFAPatternSize.h > 2)
         {
             mmi.color_table.width = mi->fCFAPatternSize.h;
@@ -659,14 +834,18 @@ const RawImage & RawFileLoader::open(napalm::Context * ctx)
             else
             {
                 assert(false && "unknown bayer pattern!");
+                return STATUS_BAD_FORMAT;
             }
         }
         else
         {
             assert(false && "Wrong bayer pattern size!");
+            return STATUS_BAD_FORMAT;
         }
 
         const auto * li = m_dng_negative->GetLinearizationInfo();
+        if (!li)
+            return STATUS_BAD_FORMAT;
         if (li->fBlackDeltaH.Get())
             m_raw_image.linearization_info.black_delta_h = 
             float(li->fBlackDeltaH.Get()->Buffer_real64()[0]);
@@ -691,8 +870,11 @@ const RawImage & RawFileLoader::open(napalm::Context * ctx)
             memcpy(lt.data(), li->fLinearizationTable.Get()->Buffer_uint16(), lt.size() * 2);
         }
 
-        m_raw_image.exif_info.camera_name = m_dng_negative->GetExif()->fModel.Get();
-        m_raw_image.exif_info.lens_name = m_dng_negative->GetExif()->fLensName.Get();
+        if (m_dng_negative->GetExif())
+        {
+            m_raw_image.exif_info.camera_name = m_dng_negative->GetExif()->fModel.Get();
+            m_raw_image.exif_info.lens_name = m_dng_negative->GetExif()->fLensName.Get();
+        }
         //m_dng_negative->GetExif()->fFocalLength
     //m_raw_file.open(raw_file, std::ios::binary);
     //
@@ -710,7 +892,35 @@ const RawImage & RawFileLoader::open(napalm::Context * ctx)
     //int32_t hlen;
     //m_raw_file.read((char*)&hlen, sizeof(hlen));
     //hlen = _byteswap_ulong(hlen);
-        return m_raw_image;
+        return STATUS_OK;
+}
+
+const RawImage & RawFileLoader::open(napalm::Context * ctx)
+{
+    RawFileLoaderStatus st = STATUS_BAD_FORMAT;
+    try
+    {
+        st = openImpl(ctx);
+    }
+    catch (const dng_exception & e)
+    {
+        st = (e.ErrorCode() == dng_error_open_file) ? STATUS_FAILED_TO_OPEN : STATUS_BAD_FORMAT;
+    }
+    catch (const std::bad_alloc &)
+    {
+        st = STATUS_BAD_FORMAT;
+    }
+    catch (const std::exception &)
+    {
+        st = STATUS_BAD_FORMAT;
+    }
+    m_open_status = st;
+    if (st != STATUS_OK)
+    {
+        m_raw_image.img_data = nullptr;
+        m_raw_buffer.clear();
+    }
+    return m_raw_image;
 }
 
 void RawFileLoader::close()
@@ -738,8 +948,12 @@ const RawImage & RawFileLoader::getRawImage() const
 RawFileLoader::~RawFileLoader()
 {
     m_dng_negative.reset();
+    m_dng_info.reset();
+    m_dng_host.reset();
+    m_dng_stream.reset();
     m_raw_image.img_data = nullptr;
-    dng_xmp_sdk::TerminateSDK();
+    if (m_sdk_ref)
+        releaseXmpSdk();
 }
 void RawImage::setCameraNeutral(const Eigen::Vector3f & cam_neutral)
 {

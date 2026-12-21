@@ -232,6 +232,12 @@ float findLinearInterpolationCoefficient(
     const float calibColortemp2,
     const float userColortemp)
 {
+    // DNG SDK (dng_color_spec): unknown (<= 0) or equal calibration temperatures
+    // mean a single-illuminant profile -> use set 1 entirely
+    if (calibColortemp1 <= 0.0f || calibColortemp2 <= 0.0f || calibColortemp1 == calibColortemp2)
+    {
+        return 1.0f;
+    }
     if (userColortemp <= calibColortemp1)
     {
         return 1.0f;

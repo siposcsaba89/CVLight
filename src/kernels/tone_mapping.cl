@@ -8,9 +8,12 @@ inline float GammaCompress_sRGB(float x)
         return 1.055f * pow(x, 1.0f / 2.4f) - 0.055f;
 }
 
+// dng_function_exposure_tone (dng_render.cpp): only negative exposure is applied here
+// (darkening the tone curve); positive exposure is applied through the exposure ramp's
+// white point (ColorParameters::calculateWhite), so it is a no-op for exposure >= 0.
 float exposureTone(float x, float exposure)
 {
-    if (exposure >= 0.0f)
+    if (exposure < 0.0f)
     {
         const float slope = pow(2.0f, exposure);
         const float a = 16.0f / 9.0f * (1.0f - slope);

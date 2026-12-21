@@ -63,8 +63,16 @@ namespace rl
         void readJpeg(std::vector<uint8_t> & data);
         const RawImage & getRawImage() const;
         ~RawFileLoader();
+        /// status of the last parse()/open() call
+        RawFileLoaderStatus status() const { return m_status != STATUS_OK ? m_status : m_open_status; }
     private:
-        RawFileLoaderStatus m_status = STATUS_OK;
+        void parseImpl(const std::string & raw_file);
+        RawFileLoaderStatus openImpl(napalm::Context * ctx);
+        bool ready() const;
+        RawFileLoaderStatus m_status = STATUS_OK; /// result of parse()
+        RawFileLoaderStatus m_open_status = STATUS_OK; /// result of open()
+        bool m_sdk_ref = false; /// this instance holds a reference on the global xmp sdk
+        std::vector<uint8_t> m_raw_buffer; /// tightly packed copy of the raw data (if needed)
         std::unique_ptr<dng_negative> m_dng_negative;
         std::unique_ptr<dng_file_stream> m_dng_stream;
         std::unique_ptr<dng_host> m_dng_host;

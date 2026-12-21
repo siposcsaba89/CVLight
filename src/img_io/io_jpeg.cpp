@@ -1,4 +1,5 @@
 #include "io_jpeg.h"
+#include <cassert>
 #include <turbojpeg.h>
 
 namespace cvl
@@ -19,12 +20,9 @@ JpegEncoder::~JpegEncoder()
 void JpegEncoder::write(const std::string & fname,
                         napalm::Img & img, const ExifInfo & info)
 {
-    // todo: get form
-    int chc = 3;
-    if (img.format.img_channel_format == napalm::IMG_CHANNEL_FORMAT_INTENSITY)
-    {
-        chc = 1;
-    }
+    // CONVERT_IMG_TO_BUFFER_RGB8 always writes 3 bytes/px (also for 1-channel
+    // intensity images) and TJPF_RGB reads 3 bytes/px, so always size for 3 channels.
+    const int chc = 3;
 
     if (!m_buffer  || m_buffer->buff_size < img.img_size.area() * chc)
     {
@@ -32,12 +30,19 @@ void JpegEncoder::write(const std::string & fname,
             napalm::MEM_FLAG_ALLOC_HOST_PTR | napalm::MEM_FLAG_READ_WRITE));
     }
 
-    if (img.mem_flag && napalm::MEM_FLAG_CREATE_GL_SHARED)
+    if (!m_buffer)
+    {
+        printf("ERROR: failed to allocate the conversion buffer\n");
+        return;
+    }
+
+    // was `&&` (always true for any non-zero flag); test the bit instead
+    if (img.mem_flag & napalm::MEM_FLAG_CREATE_GL_SHARED)
         img.mapGLImage();
-    
+
     m_convert.convertToBuffer(img, *m_buffer, cvl::CONVERT_IMG_TO_BUFFER_RGB8);
-    
-    if (img.mem_flag && napalm::MEM_FLAG_CREATE_GL_SHARED)
+
+    if (img.mem_flag & napalm::MEM_FLAG_CREATE_GL_SHARED)
         img.unmapGLImage();
 
     
@@ -105,26 +110,53 @@ void JpegEncoder::write(const std::string & fname,
 
     int outSubsamp = DEFAULT_SUBSAMP;
     int width = img.img_size.x, height = img.img_size.y;
-    tjhandle tjInstance;
-    if ((tjInstance = tjInitCompress()) == NULL)
-        _throwtj("initializing compressor");
+    tjhandle tjInstance = NULL;
     int  pixelFormat = TJPF_RGB;
     int flags = 0;
-    if (tjCompress2(tjInstance, encode_buff, width, 0, height, pixelFormat,
-                    &jpegBuf, &jpegSize, outSubsamp, outQual, flags) < 0)
-        _throwtj("compressing image");
-    tjDestroy(tjInstance);  tjInstance = NULL;
+    bool ok = false;
+    if (encode_buff == NULL)
+    {
+        printf("ERROR: failed to map the conversion buffer\n");
+    }
+    else if ((tjInstance = tjInitCompress()) == NULL)
+    {
+        printf("ERROR while initializing compressor: %s\n", tjGetErrorStr2(NULL));
+    }
+    else if (tjCompress2(tjInstance, encode_buff, width, 0, height, pixelFormat,
+                         &jpegBuf, &jpegSize, outSubsamp, outQual, flags) < 0)
+    {
+        printf("ERROR while compressing image: %s\n", tjGetErrorStr2(tjInstance));
+        // tjCompress2 may have allocated the buffer even on failure
+    }
+    else
+    {
+        ok = true;
+    }
+    if (tjInstance)
+    {
+        tjDestroy(tjInstance);  tjInstance = NULL;
+    }
+    if (encode_buff)
+        m_buffer->unmap();
+    if (!ok)
+    {
+        if (jpegBuf)
+            tjFree(jpegBuf);
+        return;
+    }
 
-    FILE * jpegFile = NULL;
     /* Write the JPEG image to disk. */
-    if ((jpegFile = fopen(fname.c_str(), "wb")) == NULL)
-        printf("opening output file");
+    FILE * jpegFile = fopen(fname.c_str(), "wb");
+    if (jpegFile == NULL)
+    {
+        printf("ERROR: opening output file %s\n", fname.c_str());
+        tjFree(jpegBuf);
+        return;
+    }
     if (fwrite(jpegBuf, jpegSize, 1, jpegFile) < 1)
-        printf("writing output file");
-    tjDestroy(tjInstance);  tjInstance = NULL;
+        printf("ERROR: writing output file %s\n", fname.c_str());
     fclose(jpegFile);  jpegFile = NULL;
     tjFree(jpegBuf);  jpegBuf = NULL;
-    m_buffer->unmap();
 }
 
 void JpegEncoder::write(const std::string & fname, 

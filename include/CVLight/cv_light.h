@@ -29,29 +29,6 @@ void calculateLookUpTable(
     int width = 1025,
     int height = 1);
 
-void demosaic(napalm::Context * ctx,
-              const napalm::Img * input,
-              napalm::Img * output,
-              const MosaicInfo & mosaic_info,
-              napalm::Buffer * d_bayer_pattern_matrix,
-              napalm::Buffer * d_RGB_cam,
-              napalm::Img * d_hue_sat_map_corr,
-              int32_t hue_divisions,
-              int32_t sat_divisions,
-              int32_t val_divisions,
-              float white,
-              float black,
-              float min_black,
-              napalm::Img * d_look_table,
-              int32_t look_hue_divisions,
-              int32_t look_sat_divisions,
-              int32_t look_val_divisions,
-              //tone mapping params
-              float tone_exposure,
-              napalm::Img * d_tone_mapping_table,
-              int32_t tone_mapping_table_size,
-              napalm::Buffer * d_Final_RGB);
-
 void linerize(napalm::Context * ctx, const napalm::Img * input,
               napalm::Img * output,
               const LinearizationInfo & linearize_info,

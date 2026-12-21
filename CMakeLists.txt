@@ -1,9 +1,6 @@
-cmake_minimum_required(VERSION 3.0)
+cmake_minimum_required(VERSION 3.20)
 
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
-if (CMAKE_VERSION VERSION_GREATER 3.12.0)
-  cmake_policy(SET CMP0074 NEW)
-endif()
 
 project(CVLight)
 
@@ -29,7 +26,7 @@ find_package(OpenCV REQUIRED)
 set(Boost_USE_STATIC_LIBS        OFF) # only find static libs
 set(Boost_USE_MULTITHREADED      ON)
 set(Boost_USE_STATIC_RUNTIME    OFF)
-find_package(Boost REQUIRED COMPONENTS
+find_package(Boost CONFIG REQUIRED COMPONENTS
              filesystem regex)
 
 
@@ -82,22 +79,37 @@ set (PROGRAMS
     src/kernels/hsv_map_correct.cl
     src/kernels/tone_mapping.cl
 )
-option(EMBED_PROGRAM_FILES "Embed kernels into the library" FALSE)
+# Kernels are embedded into the library by default, so installed/copied binaries work anywhere.
+# Turn CVLIGHT_EMBED_PROGRAM_FILES off (development only) to load the kernels from the source tree at
+# runtime, which allows editing kernels without rebuilding.
+option(CVLIGHT_EMBED_PROGRAM_FILES "Embed kernels into the library (OFF: load from the source tree at runtime, dev only)" ON)
 set(COMPILE_IN_BUILD_TYPE_IF_POSSIBLE FALSE)
-set (PROGRAM_RUNTIME_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/kernels" CACHE STRING "Kernel prefix path" FORCE)
-message(STATUS ${PROGRAM_RUNTIME_SOURCE_DIR})
+if (CVLIGHT_EMBED_PROGRAM_FILES)
+    set(PROGRAM_RUNTIME_SOURCE_DIR ".")
+else()
+    set(PROGRAM_RUNTIME_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/kernels")
+endif()
+message(STATUS "CVLight kernels: embed=${CVLIGHT_EMBED_PROGRAM_FILES}, runtime dir=${PROGRAM_RUNTIME_SOURCE_DIR}")
 
 create_programs("${PROGRAMS}"
     output ${PROJECT_NAME}
-    COMPILE_IN_BUILD_TYPE_IF_POSSIBLE 
-    ${EMBED_PROGRAM_FILES}
+    ${COMPILE_IN_BUILD_TYPE_IF_POSSIBLE}
+    ${CVLIGHT_EMBED_PROGRAM_FILES}
     ${PROGRAM_RUNTIME_SOURCE_DIR}
 )
 
 add_library(::${PROJECT_NAME} ALIAS ${PROJECT_NAME})
-if (BUILD_SHARED_LIBS)
-    set_target_properties(${PROJECT_NAME} PROPERTIES CXX_VISIBILITY_PRESET hidden)
-    set_target_properties(${PROJECT_NAME} PROPERTIES VISIBILITY_INLINES_HIDDEN 1)
+# The public classes carry no export macros, so do not hide symbols; on Windows export everything
+# from the DLL for shared builds.
+if (BUILD_SHARED_LIBS AND WIN32)
+    set_target_properties(${PROJECT_NAME} PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+endif()
+
+# Optional data collection support (rgb_linearize.h changes the class layout when it is defined).
+# PUBLIC so the library and every consumer (e.g. mosaic_train_data_gen) always agree.
+option(CVLIGHT_DATA_COLLECTION "Define DATA_COLLECTION_ENABLED for CVLight and its consumers" OFF)
+if (CVLIGHT_DATA_COLLECTION)
+    target_compile_definitions(${PROJECT_NAME} PUBLIC DATA_COLLECTION_ENABLED)
 endif()
 set_target_properties(${PROJECT_NAME} PROPERTIES DEBUG_POSTFIX _d)
 set_target_properties(${PROJECT_NAME} PROPERTIES RELWITHDEBINFO_POSTFIX _rd)
@@ -173,7 +185,7 @@ if (BUILD_EXAMPLES)
 endif()
     
 if (BUILD_TESTING)
-    find_package(Boost REQUIRED COMPONENTS unit_test_framework)
+    find_package(Boost CONFIG REQUIRED COMPONENTS unit_test_framework)
     add_executable(test_file_utils tests/test_file_utils.cpp)
     set_target_properties(test_file_utils PROPERTIES DEBUG_POSTFIX _d)
     set_target_properties(test_file_utils PROPERTIES RELWITHDEBINFO_POSTFIX _rd)

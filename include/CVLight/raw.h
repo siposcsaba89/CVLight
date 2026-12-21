@@ -34,10 +34,13 @@ struct ColorParameters
             (std::log(gain) / std::log(2.0f));
     }
 
+    // Matches dng_render_task::Start (dng_render.cpp): positive exposure is applied only
+    // through the white point of the exposure ramp; negative exposure is applied only
+    // through the exposure tone curve (exposureTone in tone_mapping.cl).
     float calculateWhite(float total_baseline_exposure) const
     {
         return 1.0f /
-            std::pow(2.0f, std::max(-10.0f, calculateExposure(total_baseline_exposure)));
+            std::pow(2.0f, std::max(0.0f, calculateExposure(total_baseline_exposure)));
     }
 
     float calculateBlack(float total_baseline_exposure) const

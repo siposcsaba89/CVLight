@@ -44,10 +44,10 @@ typedef uchar uint8_t;
 
 //calculage G_h, G_v, D_h, D_v
 inline void interpolateGreen(local const ushort * bayer, int pattern,
-    local ushort * G_h,local  ushort * G_v,local  ushort * D_h,local  ushort * D_v, int j, int i,
+    local ushort * G_h,local  ushort * G_v,local  float * D_h,local  float * D_v, int j, int i,
     int s_w)
 {
-    const float green_filter[] = { -0.25f, 0.5f, 0.5f, 0.5f, -0.25f };
+    const float green_filter[]= { -0.25f, 0.5f, 0.5f, 0.5f, -0.25f };
 
     //RGRGRG.. row
     if (isRed(j, i, pattern) || isBlue(j, i, pattern))
@@ -98,13 +98,13 @@ inline void interpolateGreen(local const ushort * bayer, int pattern,
         ushort g = bayer[j*s_w + i - 0];
         G_h[j*s_w + i - 0] = g;
         G_v[j*s_w + i - 0] = g;
-        D_h[j*s_w + i - 0] = 0;
-        D_v[j*s_w + i - 0] = 0;
+        D_h[j*s_w + i - 0] = 0.0f;
+        D_v[j*s_w + i - 0] = 0.0f;
     }
 }
 
 inline void calculateMaskAndGreenCh(local const ushort * bayer, int pattern,
-    local ushort * G_h, local ushort * G_v, local ushort * D_h, local ushort * D_v, int j, int i,
+    local ushort * G_h, local ushort * G_v, local const float * D_h, local const float * D_v, int j, int i,
     int s_w)
 {
     if (isRed(j, i, pattern) || isBlue(j, i, pattern))
@@ -191,151 +191,122 @@ inline void calculateRedBlueOnRedBlueCh(local const ushort * bayer, int pattern,
         B[j * s_w + i] = clamp(b, 0.0f, 65535.0f);
     }
 }
+// Work-group / output tile size. The host must launch this kernel with a
+// THREADS_PER_BLOCK x THREADS_PER_BLOCK local size (see cv_light.cpp / rgb_linearize.cpp).
 #define THREADS_PER_BLOCK 16
-inline void loadDataFromBuffer(local ushort * bayer, global const uint16_t * bayer_in,
-    const int jj, const int ii, const int w, const int h, const int s_w)
+
+// Halo of the local tile around the 16x16 output tile, derived by tracing the
+// read footprint of every stage back from the output (tile coords, output = [0,15]):
+//   stage 4 calculateRedBlueOnRedBlueCh at [0,15]  reads R/B at +-1, mask at 0
+//   stage 3 calculateRedBlueOnGreenCh   at [-1,16] reads G at +-1, bayer at +-1
+//   stage 2 calculateMaskAndGreenCh     at [-2,17] reads D_h/D_v at -2..+2
+//   stage 1 interpolateGreen            at [-4,19] reads bayer at -2..+4
+//   => bayer is needed at [-6,23]: 6 pixels before, 8 pixels after the output tile.
+// DFPD_HALO_LO must be even so that the local-tile Bayer parity equals the global one.
+#define DFPD_HALO_LO 6
+#define DFPD_HALO_HI 8
+#define DFPD_S_W (THREADS_PER_BLOCK + DFPD_HALO_LO + DFPD_HALO_HI)
+#define DFPD_TILE_SIZE (DFPD_S_W * DFPD_S_W)
+
+// Mirror (reflect-101) a coordinate into [0, n). Reflecting without duplicating
+// the edge pixel preserves the Bayer parity of the coordinate.
+inline int dfpdMirror(int x, int n)
 {
-    //if (threadIdx.x < 5)
-    //loading overlapped image
-    int loc_id_x = get_local_id(0);
-    int loc_id_y = get_local_id(1);
-
-    if (jj >= 4 && ii >= 4 && (jj - 4) < h && (ii - 4) < w) // loading 16 x 16 uper left coorner
-    {
-        bayer[loc_id_x + loc_id_y * (s_w)] = bayer_in[(jj - 4) * w + (ii - 4)];
-    }
-    if (loc_id_x < 8 && jj >= 4 && (jj - 4) < h && (ii - 4 + THREADS_PER_BLOCK) < w) // loading 16 * 8 upper right corner
-    {
-        bayer[(loc_id_x + THREADS_PER_BLOCK) + loc_id_y * (s_w)] = bayer_in[(jj - 4) * w + (ii - 4 + THREADS_PER_BLOCK)];
-    }
-    if (loc_id_y < 8 && ii >= 4 && (ii - 4) < w && (jj - 4 + THREADS_PER_BLOCK) < h) // loading 8 * 16 lower left corner
-    {
-        bayer[loc_id_x + (loc_id_y + THREADS_PER_BLOCK) * (s_w)] = bayer_in[(jj - 4 + THREADS_PER_BLOCK) * w + (ii - 4)];
-    }
-    if (loc_id_x < 8 && loc_id_y < 8 && (jj - 4 + THREADS_PER_BLOCK) < h && (ii - 4 + THREADS_PER_BLOCK) < w) // loading 8 * 8 lower right corner
-    {
-        bayer[(loc_id_x + THREADS_PER_BLOCK) + (loc_id_y + THREADS_PER_BLOCK) * (s_w)] = bayer_in[(jj - 4 + THREADS_PER_BLOCK) * w + (ii - 4 + THREADS_PER_BLOCK)];
-    }
-    barrier(CLK_LOCAL_MEM_FENCE);
-
+    if (x < 0)
+        x = -x;
+    if (x >= n)
+        x = 2 * (n - 1) - x;
+    return clamp(x, 0, n - 1);
 }
 
-#define THREADS_PER_BLOCK 16
-inline void loadDataFromImage(local ushort * bayer, read_only image2d_t bayer_in,
-    const int jj, const int ii, const int w, const int h, const int s_w)
+inline void loadDataFromBuffer(local ushort * bayer, global const uint16_t * bayer_in,
+    const int w, const int h)
 {
-    //if (threadIdx.x < 5)
-    //loading overlapped image
-    int loc_id_x = get_local_id(0);
-    int loc_id_y = get_local_id(1);
+    const int org_x = (int)get_group_id(0) * THREADS_PER_BLOCK - DFPD_HALO_LO;
+    const int org_y = (int)get_group_id(1) * THREADS_PER_BLOCK - DFPD_HALO_LO;
+    const int lid = get_local_id(1) * get_local_size(0) + get_local_id(0);
+    const int lsize = get_local_size(0) * get_local_size(1);
 
+    for (int idx = lid; idx < DFPD_TILE_SIZE; idx += lsize)
+    {
+        const int gx = dfpdMirror(org_x + idx % DFPD_S_W, w);
+        const int gy = dfpdMirror(org_y + idx / DFPD_S_W, h);
+        bayer[idx] = bayer_in[gy * w + gx];
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+}
+
+inline void loadDataFromImage(local ushort * bayer, read_only image2d_t bayer_in,
+    const int w, const int h)
+{
     const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
         CLK_ADDRESS_CLAMP_TO_EDGE |
         CLK_FILTER_NEAREST;
 
-    if (jj >= 4 && ii >= 4 && (jj - 4) < h && (ii - 4) < w) // loading 16 x 16 uper left coorner
+    const int org_x = (int)get_group_id(0) * THREADS_PER_BLOCK - DFPD_HALO_LO;
+    const int org_y = (int)get_group_id(1) * THREADS_PER_BLOCK - DFPD_HALO_LO;
+    const int lid = get_local_id(1) * get_local_size(0) + get_local_id(0);
+    const int lsize = get_local_size(0) * get_local_size(1);
+
+    for (int idx = lid; idx < DFPD_TILE_SIZE; idx += lsize)
     {
-        //bayer[loc_id_x + loc_id_y * (s_w)] = bayer_in[(jj - 4) * w + (ii - 4)];
-        bayer[loc_id_x + loc_id_y * (s_w)] = 
-        read_imagef(bayer_in, samplerA, (float2)(ii - 4, jj -4)).x * 65535.0f;
-    }
-    if (loc_id_x < 8 && jj >= 4 && (jj - 4) < h && (ii - 4 + THREADS_PER_BLOCK) < w) // loading 16 * 8 upper right corner
-    {
-        bayer[(loc_id_x + THREADS_PER_BLOCK) + loc_id_y * (s_w)] = 
-        read_imagef(bayer_in, samplerA, (float2)(ii - 4 + THREADS_PER_BLOCK, jj - 4)).x * 65535.0f;
-    }
-    if (loc_id_y < 8 && ii >= 4 && (ii - 4) < w && (jj - 4 + THREADS_PER_BLOCK) < h) // loading 8 * 16 lower left corner
-    {
-        bayer[loc_id_x + (loc_id_y + THREADS_PER_BLOCK) * (s_w)] = 
-        read_imagef(bayer_in, samplerA, (float2)(ii - 4, jj - 4 + THREADS_PER_BLOCK)).x * 65535.0f;
-    }
-    if (loc_id_x < 8 && loc_id_y < 8 && (jj - 4 + THREADS_PER_BLOCK) < h && (ii - 4 + THREADS_PER_BLOCK) < w) // loading 8 * 8 lower right corner
-    {
-        bayer[(loc_id_x + THREADS_PER_BLOCK) + (loc_id_y + THREADS_PER_BLOCK) * (s_w)] = 
-        read_imagef(bayer_in, samplerA, (float2)(ii - 4 + THREADS_PER_BLOCK, jj - 4 + THREADS_PER_BLOCK)).x * 65535.0f;
+        const int gx = dfpdMirror(org_x + idx % DFPD_S_W, w);
+        const int gy = dfpdMirror(org_y + idx / DFPD_S_W, h);
+        bayer[idx] = convert_ushort_sat_rte(
+            read_imagef(bayer_in, samplerA, (int2)(gx, gy)).x * 65535.0f);
     }
     barrier(CLK_LOCAL_MEM_FENCE);
-
 }
 
 
 inline void
 demosaic_dfpd(local const ushort * bayer, int bayer_pattern,
     local ushort * R, local ushort * B, local ushort * G_v, local ushort * G_h,
-    local ushort * D_v, local ushort * D_h, int w, int h, int s_w)
+    local float * D_v, local float * D_h, int s_w)
 {
+    // Every stage runs over a square region of the tile (tile coords relative to the
+    // output tile origin, see DFPD_HALO_LO comment) and is distributed over all
+    // work-items of the group with a strided loop.
+    const int lid = get_local_id(1) * get_local_size(0) + get_local_id(0);
+    const int lsize = get_local_size(0) * get_local_size(1);
 
-    int i = get_local_id(0) + 2;
-    int j = get_local_id(1) + 2;
-
-    //if (threadIdx.x < 5)
-    //loading overlapped image
-    //if (jj >= 4 && ii >= 4) // 16 x 16 uper left coorner
+    // stage 1: G_h, G_v, D_h, D_v at [-4, 19]
     {
-        interpolateGreen(bayer, bayer_pattern, G_h, G_v, D_h, D_v, j, i, s_w);
-    }
-    if (i < 6) // 16 * 8 upper right corner
-    {
-        interpolateGreen(bayer, bayer_pattern, G_h, G_v, D_h, D_v, j, i + THREADS_PER_BLOCK, s_w);
-    }
-    if (j < 6) // 8 * 16 lower left corner
-    {
-        interpolateGreen(bayer, bayer_pattern, G_h, G_v, D_h, D_v, j + THREADS_PER_BLOCK, i, s_w);
-    }
-    if (i < 6 && j < 6) // 8 * 8 lower right corner
-    {
-        interpolateGreen(bayer, bayer_pattern, G_h, G_v, D_h, D_v, j + THREADS_PER_BLOCK, i + THREADS_PER_BLOCK, s_w);
+        const int n = THREADS_PER_BLOCK + 8;
+        const int o = DFPD_HALO_LO - 4;
+        for (int idx = lid; idx < n * n; idx += lsize)
+            interpolateGreen(bayer, bayer_pattern, G_h, G_v, D_h, D_v,
+                o + idx / n, o + idx % n, s_w);
     }
     barrier(CLK_LOCAL_MEM_FENCE);
 
+    // stage 2: direction mask (into G_h) and green (into G_v) at [-2, 17]
     {
-        calculateMaskAndGreenCh(bayer, bayer_pattern, G_h, G_v, D_h, D_v, j, i, s_w);
-    }
-    if (i < 6) // 16 * 8 upper right corner
-    {
-        calculateMaskAndGreenCh(bayer, bayer_pattern, G_h, G_v, D_h, D_v, j, i + THREADS_PER_BLOCK, s_w);
-    }
-    if (j < 6) // 8 * 16 lower left corner
-    {
-        calculateMaskAndGreenCh(bayer, bayer_pattern, G_h, G_v, D_h, D_v, j + THREADS_PER_BLOCK, i, s_w);
-    }
-    if (i < 6 && j < 6) // 8 * 8 lower right corner
-    {
-        calculateMaskAndGreenCh(bayer, bayer_pattern, G_h, G_v, D_h, D_v, j + THREADS_PER_BLOCK, i + THREADS_PER_BLOCK, s_w);
+        const int n = THREADS_PER_BLOCK + 4;
+        const int o = DFPD_HALO_LO - 2;
+        for (int idx = lid; idx < n * n; idx += lsize)
+            calculateMaskAndGreenCh(bayer, bayer_pattern, G_h, G_v, D_h, D_v,
+                o + idx / n, o + idx % n, s_w);
     }
     barrier(CLK_LOCAL_MEM_FENCE);
 
+    // stage 3: R/B on green sites at [-1, 16]
     {
-        calculateRedBlueOnGreenCh(bayer, bayer_pattern, G_v, R, B, j, i, s_w);
-    }
-    if (i < 6) // 16 * 8 upper right corner
-    {
-        calculateRedBlueOnGreenCh(bayer, bayer_pattern, G_v, R, B, j, i + THREADS_PER_BLOCK, s_w);
-    }
-    if (j < 6) // 8 * 16 lower left corner
-    {
-        calculateRedBlueOnGreenCh(bayer, bayer_pattern, G_v, R, B, j + THREADS_PER_BLOCK, i, s_w);
-    }
-    if (i < 6 && j < 6) // 8 * 8 lower right corner
-    {
-        calculateRedBlueOnGreenCh(bayer, bayer_pattern, G_v, R, B, j + THREADS_PER_BLOCK, i + THREADS_PER_BLOCK, s_w);
+        const int n = THREADS_PER_BLOCK + 2;
+        const int o = DFPD_HALO_LO - 1;
+        for (int idx = lid; idx < n * n; idx += lsize)
+            calculateRedBlueOnGreenCh(bayer, bayer_pattern, G_v, R, B,
+                o + idx / n, o + idx % n, s_w);
     }
     barrier(CLK_LOCAL_MEM_FENCE);
 
+    // stage 4: R/B on red/blue sites at [0, 15]
     {
-        calculateRedBlueOnRedBlueCh(bayer, bayer_pattern, G_h, R, B, j, i, s_w);
-    }
-    if (i < 6) // 16 * 8 upper right corner
-    {
-        calculateRedBlueOnRedBlueCh(bayer, bayer_pattern, G_h, R, B, j, i + THREADS_PER_BLOCK, s_w);
-    }
-    if (j < 6) // 8 * 16 lower left corner
-    {
-        calculateRedBlueOnRedBlueCh(bayer, bayer_pattern, G_h, R, B, j + THREADS_PER_BLOCK, i, s_w);
-    }
-    if (i < 6 && j < 6) // 8 * 8 lower right corner
-    {
-        calculateRedBlueOnRedBlueCh(bayer, bayer_pattern, G_h, R, B, j + THREADS_PER_BLOCK, i + THREADS_PER_BLOCK, s_w);
+        const int n = THREADS_PER_BLOCK;
+        const int o = DFPD_HALO_LO;
+        for (int idx = lid; idx < n * n; idx += lsize)
+            calculateRedBlueOnRedBlueCh(bayer, bayer_pattern, G_h, R, B,
+                o + idx / n, o + idx % n, s_w);
     }
     barrier(CLK_LOCAL_MEM_FENCE);
 }
@@ -383,9 +354,10 @@ inline float GammaCompress_sRGB(float x)
         return 1.055f * pow(x, 1.0f / 2.4f) - 0.055f;
 }
 
+// unused copy of tone_mapping.cl's exposureTone; see there (only negative exposure applies)
 float exposureTone(float x, float exposure)
 {
-    if (exposure >= 0.0f)
+    if (exposure < 0.0f)
     {
         const float slope = pow(2.0f, exposure);
         const float a = 16.0f / 9.0f * (1.0f - slope);
@@ -440,88 +412,39 @@ float exposureTone(float x, float exposure)
 //}
 
 
-kernel void dfpd_demosaic_image_image_avalue_kernel(
+kernel __attribute__((reqd_work_group_size(THREADS_PER_BLOCK, THREADS_PER_BLOCK, 1)))
+void dfpd_demosaic_image_image_avalue_kernel(
     read_only image2d_t bayer_in,
     write_only image2d_t rgb_out,
     int bayer_pattern,
     int w,
     int h)
 {
-    int ii = get_global_id(0);
-    int jj = get_global_id(1);
+    // global size is rounded up to a multiple of THREADS_PER_BLOCK; every work-item
+    // must still take part in the tile load / barriers, only the final write is guarded.
+    const int ii = get_global_id(0);
+    const int jj = get_global_id(1);
 
-    //if (ii == 0 && jj == 0)
-    //    printf(" %d %d %d\n", bayer_pattern, w, h);
-    
-    local ushort bayer[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
-    local ushort G_h[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
-    local ushort D_h[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
-    local ushort D_v[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
-    local ushort G_v[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
-    local ushort R[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
-    local ushort B[(THREADS_PER_BLOCK + 8) * (THREADS_PER_BLOCK + 8)];
+    local ushort bayer[DFPD_TILE_SIZE];
+    local ushort G_h[DFPD_TILE_SIZE];
+    local ushort G_v[DFPD_TILE_SIZE];
+    local ushort R[DFPD_TILE_SIZE];
+    local ushort B[DFPD_TILE_SIZE];
+    local float D_h[DFPD_TILE_SIZE];
+    local float D_v[DFPD_TILE_SIZE];
 
+    const int s_w = DFPD_S_W;
 
-    ///upper left corner
-    ushort loc_x = get_local_id(0);
-    ushort loc_y = get_local_id(1);
-    ushort lId = loc_y * (THREADS_PER_BLOCK + 8) + loc_x;
-    bayer[lId] = 0;
-    G_h[lId] = 0;
-    D_h[lId] = 0;
-    D_v[lId] = 0;
-    G_v[lId] = 0;
-    R[lId] = 0;
-    B[lId] = 0;
-    //top right
-    if (loc_x < 8)
-    {
-        lId = loc_y * (THREADS_PER_BLOCK + 8) + loc_x + THREADS_PER_BLOCK;
-        bayer[lId] = 0;
-        G_h[lId] = 0;
-        D_h[lId] = 0;
-        D_v[lId] = 0;
-        G_v[lId] = 0;
-        R[lId] = 0;
-        B[lId] = 0;
-    }
-    //bottom left
-    if (loc_y < 8)
-    {
-        lId = (loc_y + THREADS_PER_BLOCK) * (THREADS_PER_BLOCK + 8) + loc_x;
-        bayer[lId] = 0;
-        G_h[lId] = 0;
-        D_h[lId] = 0;
-        D_v[lId] = 0;
-        G_v[lId] = 0;
-        R[lId] = 0;
-        B[lId] = 0;
-    }
-    if (loc_y < 8 && loc_x < 8)
-    {
-        lId = (loc_y + THREADS_PER_BLOCK) * (THREADS_PER_BLOCK + 8) + loc_x + THREADS_PER_BLOCK;
-        bayer[lId] = 0;
-        G_h[lId] = 0;
-        D_h[lId] = 0;
-        D_v[lId] = 0;
-        G_v[lId] = 0;
-        R[lId] = 0;
-        B[lId] = 0;
-    }
-
-    barrier(CLK_LOCAL_MEM_FENCE);
-
-    const int s_w = THREADS_PER_BLOCK + 8;
-
-    //loadDataFromBuffer(bayer, bayer_in, jj, ii, w, h, s_w);
-    loadDataFromImage(bayer, bayer_in, jj, ii, w, h, s_w);
+    // Every local entry read by the stages is written by a previous stage (see the
+    // halo derivation above), so no zero initialisation is necessary.
+    loadDataFromImage(bayer, bayer_in, w, h);
 
     demosaic_dfpd(bayer, bayer_pattern,
         R, B, G_v, G_h,
-        D_v, D_h, w, h, s_w);
+        D_v, D_h, s_w);
 
-    int i = get_local_id(0) + 4;
-    int j = get_local_id(1) + 4;
+    const int i = get_local_id(0) + DFPD_HALO_LO;
+    const int j = get_local_id(1) + DFPD_HALO_LO;
 
     if (jj < h && ii < w)
     {

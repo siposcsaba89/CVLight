@@ -47,7 +47,7 @@ void linearize_reorder(read_only image2d_t img, write_only image2d_t img_out, fl
                     else if (color == 1 && green_1 == false)
                     {
                         write_imagef(img_out, (int2)(i - x + 1, j - y + 0), clamp(clr, 0.0f, 1.0f));
-                        green_1 == true;
+                        green_1 = true;
                     }
                     else if (color == 1 && green_1 == true)
                     {
@@ -82,9 +82,14 @@ void linearize_with_lut(
     {
         const sampler_t img_sampler = CLK_NORMALIZED_COORDS_FALSE | CLK_ADDRESS_CLAMP_TO_EDGE | CLK_FILTER_NEAREST;
 
-        ushort orig_c = (ushort)(read_imagef(img, img_sampler, (float2)(i, j)).x * max_val);
-        
-        float orig_color = lut[orig_c < lut_size? orig_c : lut_size - 1] / (float)max_val;
+        // Recover the integer raw code. The image is read as UNORM, so v * max_val can land
+        // just below the integer code; round to nearest (a plain cast truncates and would
+        // index one LUT entry too low). Index is clamped to the last table entry, as in
+        // the DNG SDK (dng_linearize_plane: x = Min (x, lutEntries - 1); x = lut [x]).
+        int orig_c = convert_int_sat_rte(read_imagef(img, img_sampler, (int2)(i, j)).x * (float)max_val);
+        orig_c = clamp(orig_c, 0, lut_size - 1);
+
+        float orig_color = lut[orig_c] / (float)max_val;
         float clr = orig_color * scale - black_level;
         write_imagef(img_out, (int2)(i - x, j - y), clamp(clr, 0.0f, 1.0f));
     }

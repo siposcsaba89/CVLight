@@ -92,11 +92,50 @@ inline float4 hue_sat_correction(
     float sScaled = hsv.y * sScale;
     float vScaled = hsv.z * vScale;
 
-    const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
+    // Manual trilinear interpolation, mirroring RefBaselineHueSatMap (dng_reference.cpp):
+    // the hue axis is cyclic (the last hue division blends with division 0), while the
+    // saturation / value axes are clamped to the last cell. Hardware linear filtering
+    // can't do this (address mode is per sampler, REPEAT would also wrap sat/val, and
+    // many GPUs only use 8-bit filter weights), so fetch the texels with NEAREST.
+    // Image layout: x = saturation, y = hue, z = value.
+    const sampler_t samplerN = CLK_NORMALIZED_COORDS_FALSE |
         CLK_ADDRESS_CLAMP_TO_EDGE |
-        CLK_FILTER_LINEAR;
+        CLK_FILTER_NEAREST;
 
-    float4 shift_scale = read_imagef(hue_sat_map, samplerA, (float4)(sScaled + 0.5f, hScaled + 0.5f, vScaled + 0.5f, 0.0f));
+    const int hue_div = sat_hue_val_scale.y;
+    const int sat_div = sat_hue_val_scale.x;
+    const int val_div = sat_hue_val_scale.z;
+
+    int hIndex0 = (int)hScaled;
+    int sIndex0 = min((int)sScaled, max(sat_div - 2, 0));
+    int vIndex0 = min((int)vScaled, max(val_div - 2, 0));
+
+    int hIndex1 = hIndex0 + 1;
+    if (hIndex0 >= hue_div - 1)
+    {
+        hIndex0 = hue_div - 1;
+        hIndex1 = 0;
+    }
+    const int sIndex1 = min(sIndex0 + 1, sat_div - 1);
+    const int vIndex1 = min(vIndex0 + 1, val_div - 1);
+
+    const float hFract1 = hScaled - (float)hIndex0;
+    const float sFract1 = sScaled - (float)sIndex0;
+    const float vFract1 = vScaled - (float)vIndex0;
+
+    const float4 e000 = read_imagef(hue_sat_map, samplerN, (int4)(sIndex0, hIndex0, vIndex0, 0));
+    const float4 e001 = read_imagef(hue_sat_map, samplerN, (int4)(sIndex1, hIndex0, vIndex0, 0));
+    const float4 e010 = read_imagef(hue_sat_map, samplerN, (int4)(sIndex0, hIndex1, vIndex0, 0));
+    const float4 e011 = read_imagef(hue_sat_map, samplerN, (int4)(sIndex1, hIndex1, vIndex0, 0));
+    const float4 e100 = read_imagef(hue_sat_map, samplerN, (int4)(sIndex0, hIndex0, vIndex1, 0));
+    const float4 e101 = read_imagef(hue_sat_map, samplerN, (int4)(sIndex1, hIndex0, vIndex1, 0));
+    const float4 e110 = read_imagef(hue_sat_map, samplerN, (int4)(sIndex0, hIndex1, vIndex1, 0));
+    const float4 e111 = read_imagef(hue_sat_map, samplerN, (int4)(sIndex1, hIndex1, vIndex1, 0));
+
+    // val_div < 2 ("2.5D" table): vIndex0 == vIndex1 == 0 and vScale == 0, so vFract1 == 0.
+    const float4 s0 = mix(mix(e000, e010, hFract1), mix(e100, e110, hFract1), vFract1);
+    const float4 s1 = mix(mix(e001, e011, hFract1), mix(e101, e111, hFract1), vFract1);
+    float4 shift_scale = mix(s0, s1, sFract1);
 
     shift_scale.x *= (6.0f / 360.0f);	// Convert to internal hue range.
 

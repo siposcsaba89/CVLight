@@ -1,4 +1,5 @@
 #include "CVLight/raw.h"
+#include <cassert>
 
 static const float default_tone_curv_table[] =
 {
@@ -348,10 +349,20 @@ void UserCameraProfile::updateCameraProfile(const CameraProfile & cam_profile,
     camera_profile = &cam_profile;
     Eigen::Vector2f xy_white = color_params.color_temprature.xyWite();
 
-    float alpha = cvl::findLinearInterpolationCoefficient(
-        cam_profile.calibration_temperatures[0],
-        cam_profile.calibration_temperatures[1],
-        color_params.color_temprature.temperature());
+    // Weight of calibration set 0 (the lower temperature after raw_light's reordering),
+    // as in dng_color_spec / dng_camera_profile::HueSatMapForWhite_Dual. When the two
+    // calibration temperatures are unusable or equal, the SDK treats the profile as
+    // single-illuminant and uses only the first set.
+    const float temp0 = cam_profile.calibration_temperatures[0];
+    const float temp1 = cam_profile.calibration_temperatures[1];
+    float alpha = 1.0f;
+    if (temp0 > 0.0f && temp1 > 0.0f && temp0 != temp1)
+    {
+        alpha = cvl::findLinearInterpolationCoefficient(
+            temp0,
+            temp1,
+            color_params.color_temprature.temperature());
+    }
 
     T_CM_I = alpha * cam_profile.T_ColorMatrices[0] +
         (1 - alpha)* cam_profile.T_ColorMatrices[1];
@@ -393,37 +404,34 @@ void UserCameraProfile::updateCameraProfile(const CameraProfile & cam_profile,
     Eigen::Matrix3f  T_ProPhotoRGB_PCS = cvl::T_Matrix_PCS(T_ProPhotoRGB_PCS_matrix);
     T_RGB_Cam = T_ProPhotoRGB_PCS * T_PCS_Cam;
 
+    // dng_hue_sat_map::Interpolate (map1, map2, weight1): weight1 >= 1 -> map1,
+    // weight1 <= 0 -> map2, otherwise weight1 * map1 + (1 - weight1) * map2.
+    // hue_sat_map[i] pairs with calibration_temperatures[i] (raw_light swaps them together).
     if (!cam_profile.hue_sat_map.empty())
     {
-        if (alpha >= 1.0)
+        if (alpha >= 1.0f || cam_profile.hue_sat_map.size() < 2)
         {
             hue_sat_map_I = cam_profile.hue_sat_map[0];
         }
-        else if (alpha <= 0.0)
+        else if (alpha <= 0.0f)
         {
             hue_sat_map_I = cam_profile.hue_sat_map[1];
+        }
+        else if (cam_profile.hue_sat_map[0].hue_divisions != cam_profile.hue_sat_map[1].hue_divisions ||
+                 cam_profile.hue_sat_map[0].sat_divisions != cam_profile.hue_sat_map[1].sat_divisions ||
+                 cam_profile.hue_sat_map[0].val_divisions != cam_profile.hue_sat_map[1].val_divisions ||
+                 cam_profile.hue_sat_map[0].deltas.size() != cam_profile.hue_sat_map[1].deltas.size())
+        {
+            // The SDK rejects such a profile (DNG_REQUIRE); don't blend mismatched tables.
+            assert(false && "map1 and map2 have different sizes");
+            hue_sat_map_I = cam_profile.hue_sat_map[0];
         }
         else // Both maps must be valid if we are using both.
         {
             auto & m1 = cam_profile.hue_sat_map[0];
             auto & m2 = cam_profile.hue_sat_map[1];
 
-            if (m1.hue_divisions != m2.hue_divisions ||
-                m1.sat_divisions != m2.sat_divisions ||
-                m1.val_divisions != m2.val_divisions)
-            {
-
-                assert("map1 and map2 have different sizes");
-                std::runtime_error("map1 and map2 have different sizes");
-
-            }
-
-            if (m1.sat_divisions != hue_sat_map_I.sat_divisions ||
-                m1.hue_divisions != hue_sat_map_I.hue_divisions ||
-                m1.val_divisions != hue_sat_map_I.val_divisions)
-            {
-                hue_sat_map_I = m1;
-            }
+            hue_sat_map_I = m1;
             float w1 = (float)alpha;
             float w2 = 1.0f - w1;
 

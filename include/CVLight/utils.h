@@ -1,5 +1,6 @@
 #pragma once
 #include <Eigen/Dense>
+#include <cassert>
 #include <vector>
 
 namespace cvl

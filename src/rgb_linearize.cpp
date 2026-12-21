@@ -132,7 +132,12 @@ namespace cvl
         //demosaiced.convertTo(tmp, CV_8UC4, 256.0 / 65535);
         //cv::cvtColor(tmp, tmp, cv::COLOR_RGB2BGR);
         //cv::imwrite(m_next_data_name + "demosaiced.png", tmp);
-        if (!m_private->linear_rgb__out_sub)
+        // (re)allocate when missing or when the input size changed
+        if (!m_private->linear_rgb__out_sub || !m_private->bayer__out_sub ||
+            m_private->linear_rgb__out_sub->img_size.x != w / 2 ||
+            m_private->linear_rgb__out_sub->img_size.y != h / 2 ||
+            m_private->bayer__out_sub->img_size.x != w / 2 ||
+            m_private->bayer__out_sub->img_size.y != h / 2)
         {
             napalm::ImgFormat format(napalm::IMG_CHANNEL_FORMAT_RGBA,
                 napalm::DATA_TYPE_UNORM_INT16);

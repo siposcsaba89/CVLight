@@ -32,7 +32,8 @@ namespace cvl
     {
 
         int32_t num_pixel_per_thread = 16;
-        int32_t w = d_input_img->img_size.x / num_pixel_per_thread;
+        // round up so trailing columns are not skipped (kernel guards idx < image_width)
+        int32_t w = (d_input_img->img_size.x + num_pixel_per_thread - 1) / num_pixel_per_thread;
         int32_t h = d_input_img->img_size.y;
         auto block_size = napalm::ImgRegion(16, 16);
         auto block_num = napalm::ImgRegion(w, h).getBlocks(block_size);
