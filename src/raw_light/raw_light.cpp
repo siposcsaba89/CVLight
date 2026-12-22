@@ -1,4 +1,5 @@
 #include "raw_light/raw_light.h"
+#include "native_raw.h"
 #include <cassert>
 #include <cstring>
 #include <limits>
@@ -123,6 +124,7 @@ RawFileLoader::RawFileLoader()
 void RawFileLoader::parse(const std::string & raw_file)
 {
     // drop all state from a previous parse so nothing stale can be used
+    m_native.reset();
     m_dng_negative.reset();
     m_dng_info.reset();
     m_dng_host.reset();
@@ -132,6 +134,9 @@ void RawFileLoader::parse(const std::string & raw_file)
     m_raw_image.fname = raw_file;
     m_status = STATUS_OK;
     m_open_status = STATUS_OK;
+
+    if (parseNative(raw_file))
+        return;
 
     if (!m_sdk_ref)
         m_sdk_ref = acquireXmpSdk();
@@ -164,6 +169,30 @@ void RawFileLoader::parse(const std::string & raw_file)
         m_dng_negative.reset();
         m_dng_info.reset();
     }
+}
+
+bool RawFileLoader::parseNative(const std::string & raw_file)
+{
+    std::unique_ptr<rawdecode::RawFile> native(new rawdecode::RawFile());
+    const rawdecode::Status status = native->open(raw_file);
+    if (status == rawdecode::Status::NotRecognised)
+        return false;
+    m_status = toLoaderStatus(status);
+    if (m_status == STATUS_OK)
+        m_native = std::move(native);
+    return true;
+}
+
+RawFileLoaderStatus RawFileLoader::openNative()
+{
+    const rawdecode::Info & info = m_native->info();
+    m_raw_buffer.resize(size_t(info.width) * size_t(info.height) * sizeof(uint16_t));
+    const rawdecode::Status status = m_native->decode(reinterpret_cast<uint16_t *>(m_raw_buffer.data()));
+    if (status != rawdecode::Status::Ok)
+        return toLoaderStatus(status);
+    fillRawImage(info, m_raw_image);
+    m_raw_image.img_data = m_raw_buffer.data();
+    return STATUS_OK;
 }
 
 void RawFileLoader::parseImpl(const std::string & raw_file)
@@ -241,6 +270,14 @@ void RawFileLoader::readPreview(cv::Mat & preview_image, int preferred_width)
     preview_image = cv::Mat();
     if (!ready())
         return;
+    if (m_native)
+    {
+        std::vector<uint8_t> jpeg;
+        const rawdecode::Preview * preview = selectPreview(m_native->info(), preferred_width);
+        if (preview && m_native->readPreview(*preview, jpeg) == rawdecode::Status::Ok)
+            preview_image = decodeJpegRgb(jpeg);
+        return;
+    }
     try
     {
         const int32_t idx = selectPreviewIfd(*m_dng_info, preferred_width);
@@ -290,6 +327,15 @@ void RawFileLoader::getPreviewSize(int & w, int & h, int preferred_width)
     h = 0;
     if (!ready())
         return;
+    if (m_native)
+    {
+        if (const rawdecode::Preview * preview = selectPreview(m_native->info(), preferred_width))
+        {
+            w = preview->width;
+            h = preview->height;
+        }
+        return;
+    }
     const int32_t idx = selectPreviewIfd(*m_dng_info, preferred_width);
     if (idx < 0)
         return;
@@ -309,8 +355,8 @@ double GammaCompress_sRGB(double linear)
 
 bool RawFileLoader::ready() const
 {
-    return m_status == STATUS_OK && m_dng_negative && m_dng_host &&
-        m_dng_stream && m_dng_info;
+    return m_status == STATUS_OK && (m_native ||
+        (m_dng_negative && m_dng_host && m_dng_stream && m_dng_info));
 }
 
 RawFileLoaderStatus RawFileLoader::openImpl(napalm::Context * ctx)
@@ -325,6 +371,9 @@ RawFileLoaderStatus RawFileLoader::openImpl(napalm::Context * ctx)
         m_raw_image.fname = fname;
         m_raw_buffer.clear();
     }
+
+    if (m_native)
+        return openNative();
 
     dng_host & host = *m_dng_host;
     dng_stream & stream = *m_dng_stream;

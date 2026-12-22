@@ -1,6 +1,7 @@
 include(CMakeFindDependencyMacro)
 find_dependency(Eigen3 CONFIG)
 find_dependency(plutils)
+find_dependency(rawdecode)
 find_dependency(napalm)
 find_dependency(JPEG)
 set(Boost_USE_STATIC_LIBS        OFF) # only find static libs

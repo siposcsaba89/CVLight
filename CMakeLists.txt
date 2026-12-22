@@ -14,6 +14,10 @@ if (NOT TARGET ::plutils)
 endif()
 
 
+if (NOT TARGET ::rawdecode)
+    find_package(rawdecode REQUIRED)
+endif()
+
 if (NOT TARGET ::napalm)
     find_package(napalm REQUIRED)
 endif()
@@ -66,6 +70,8 @@ set(PUBLIC_HDRS_RAWLIGHT
 
 set(SRCS_RAWLIGHT
     src/raw_light/raw_light.cpp
+    src/raw_light/native_raw.cpp
+    src/raw_light/native_raw.h
     #src/raw_light/dcraw.cpp
 )
  
@@ -129,7 +135,7 @@ source_group("src\\raw_light" FILES ${SRCS_RAWLIGHT})
 
 target_link_libraries(${PROJECT_NAME} 
     PUBLIC 
-        ::napalm Eigen3::Eigen ::plutils
+        ::napalm Eigen3::Eigen ::plutils ::rawdecode
         Boost::filesystem
         Boost::disable_autolinking
         Boost::dynamic_linking
