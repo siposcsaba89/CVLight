@@ -80,7 +80,7 @@ namespace rl
         RawFileLoaderStatus m_open_status = STATUS_OK; /// result of open()
         bool m_sdk_ref = false; /// this instance holds a reference on the global xmp sdk
         std::vector<uint8_t> m_raw_buffer; /// tightly packed copy of the raw data (if needed)
-        std::unique_ptr<rawdecode::RawFile> m_native; /// set for ARW and ORF files, the dng members are unused then
+        std::unique_ptr<rawdecode::RawFile> m_native; /// set for files rawdecode can read, the dng members are unused then
         std::unique_ptr<dng_negative> m_dng_negative;
         std::unique_ptr<dng_file_stream> m_dng_stream;
         std::unique_ptr<dng_host> m_dng_host;

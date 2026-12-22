@@ -12,6 +12,11 @@ const float WARM_TEMPERATURE = 3000.0f;
 const float DAYLIGHT_TEMPERATURE = 6500.0f;
 const float UNKNOWN_TEMPERATURE = 5000.0f;
 
+/// Canon stores no colour matrix. Fitted with tools/profile_fit from one CC0 Canon EOS 77D photo.
+const std::array<float, 9> FALLBACK_MATRIX{{1.46572f, -0.37000f, -0.09572f,
+                                            -0.14783f, 1.40873f, -0.26091f,
+                                            -0.12627f, -0.22143f, 1.34770f}};
+
 cvl::MosaicInfo::Pattern patternAt(const std::array<uint8_t, 4> & cfa, int x, int y)
 {
     const int first = cfa[(y & 1) * 2 + (x & 1)];
@@ -62,7 +67,7 @@ Eigen::Matrix3f colorMatrix(const Eigen::Matrix3f & forward, float temperature, 
 cvl::CameraProfile makeProfile(const rawdecode::Info & info)
 {
     cvl::CameraProfile profile;
-    const Eigen::Matrix3f forward = forwardMatrix(info.maker_matrix);
+    const Eigen::Matrix3f forward = forwardMatrix(info.has_maker_matrix ? info.maker_matrix : FALLBACK_MATRIX);
     std::vector<std::pair<float, Eigen::Vector3f>> whites(2,
         std::make_pair(UNKNOWN_TEMPERATURE, neutralFromGain(info.wb_gain)));
     if (info.wb_presets.size() >= 2)
