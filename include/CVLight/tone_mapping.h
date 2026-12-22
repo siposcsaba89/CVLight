@@ -24,6 +24,17 @@ namespace cvl
             napalm::Buffer * d_Final_RGB,
             int32_t device_queue_id = 0);
 
+        /// render with a CameraLook; the user curve is applied to the display values
+        void applyLook(
+            const napalm::Img * pro_photo_RGB,
+            napalm::Img * sRGB_out,
+            float exposure,
+            const napalm::Img * d_look_curve,
+            napalm::Buffer * d_look_stage,
+            const napalm::Img * d_user_curve,
+            napalm::Buffer * d_Final_RGB,
+            int32_t device_queue_id = 0);
+
     private:
         class Private;
         std::unique_ptr<Private> m_private;

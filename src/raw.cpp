@@ -471,7 +471,10 @@ void UserCameraProfile::updateCameraProfile(const CameraProfile & cam_profile,
 }
 float UserCameraProfile::black() const
 {
-    return color_params.calculateBlack(camera_profile->total_baseline_exposure);
+    ColorParameters params = color_params;
+    if (camera_profile->look)
+        params.shadows -= ColorParameters().shadows; // the fitted curve already contains the default black point
+    return params.calculateBlack(camera_profile->total_baseline_exposure);
 }
 float UserCameraProfile::white() const
 {

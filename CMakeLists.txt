@@ -39,6 +39,7 @@ set(PUBLIC_HDRS
     include/CVLight/color_temperature.h
     include/CVLight/utils.h
     include/CVLight/raw.h
+    include/CVLight/camera_look.h
     include/CVLight/convert.h
     include/CVLight/rgb_linearize.h
     include/CVLight/hue_sat_map_correction.h
@@ -52,6 +53,7 @@ set(SRCS
     src/color_temperature.cpp
     src/utils.cpp
     src/raw.cpp
+    src/camera_look.cpp
     src/convert.cpp
     src/rgb_linearize.cpp
     src/hue_sat_map_correction.cpp

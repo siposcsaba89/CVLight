@@ -52,4 +52,28 @@ namespace cvl
                 d_Final_RGB);
         }
     }
+
+    void ToneMapping::applyLook(
+        const napalm::Img * pro_photo_RGB,
+        napalm::Img * sRGB_out,
+        float exposure,
+        const napalm::Img * d_look_curve,
+        napalm::Buffer * d_look_stage,
+        const napalm::Img * d_user_curve,
+        napalm::Buffer * d_Final_RGB,
+        int32_t device_queue_id)
+    {
+        const int loc_size = 16;
+        m_private->tone_mapping("camera_look_kernel_sRGB")(
+            device_queue_id,
+            napalm::ImgRegion(sRGB_out->img_size.x, sRGB_out->img_size.y).getBlocks(loc_size, loc_size),
+            napalm::ImgRegion(loc_size, loc_size),
+            pro_photo_RGB,
+            sRGB_out,
+            exposure,
+            d_look_curve,
+            d_look_stage,
+            d_user_curve,
+            d_Final_RGB);
+    }
 }

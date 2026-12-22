@@ -41,6 +41,7 @@ namespace rl
         cvl::Rect2i bounds;
 
         std::vector<cvl::CameraProfile> camera_profiles;
+        bool approximate_profile = false; /// the file contains no complete colour profile
 
         Eigen::Vector3f camera_neutral;
         bool has_cam_neutral = false;

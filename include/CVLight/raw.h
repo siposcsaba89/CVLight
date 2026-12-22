@@ -3,7 +3,9 @@
 #include <Eigen/Dense>
 #include "CVLight/utils.h"
 #include "CVLight/color_temperature.h"
+#include <array>
 #include <memory>
+#include <string>
 #include <napalm/napalm.h>
 
 namespace cvl
@@ -137,6 +139,20 @@ struct HueSatMap
 
 };
 
+/// Rendering fitted to the camera's own JPEGs, replaces the default tone curve.
+struct CameraLook
+{
+    static const int SATURATION_KNOTS = 6;
+
+    std::vector<float> curve; /// linear sRGB to display value, sampled at (i / (size - 1))^2
+
+    /// luma weights, chroma matrix (Cb, Cr; row major), saturation knots (luma), saturation gains
+    std::array<float, 3 + 4 + 2 * SATURATION_KNOTS> stage{{0.299f, 0.587f, 0.114f,
+                                                           1.0f, 0.0f, 0.0f, 1.0f,
+                                                           0.0f, 0.2f, 0.4f, 0.6f, 0.8f, 1.0f,
+                                                           1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f}};
+};
+
 struct CameraProfile
 {
     //~CameraProfile() {};
@@ -149,6 +165,8 @@ struct CameraProfile
     std::vector<float> calibration_temperatures;
     std::vector<HueSatMap> hue_sat_map;
     std::shared_ptr<HueSatMap> look_table;
+    std::shared_ptr<const CameraLook> look;
+    std::string name = "DNG profile";
     float total_baseline_exposure;
 
     int32_t id = -1;
