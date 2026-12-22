@@ -162,6 +162,10 @@ bool loadCameraLook(const std::string & file, const std::string & camera_name,
 
         CameraProfile result;
         result.name = "Camera look";
+        if (!root["picture_style"].empty())
+            result.name += ": " + root["picture_style"].string();
+        if (root["quality"].string() != "good")
+            result.name += " (provisional)";
         result.look = readLook(root);
         if (!root["hue_sat_map"].empty())
             result.hue_sat_map.push_back(readHueSatMap(root["hue_sat_map"]));
