@@ -1,6 +1,7 @@
 #include "CVLight/utils.h"
 #include "CVLight/color_temperature.h"
 #include <Eigen/Dense>
+#include <algorithm>
 
 namespace cvl
 {
@@ -28,8 +29,8 @@ Eigen::Vector2f XYZ2xy(const Eigen::Vector3f & XYZ)
 
 Eigen::Vector3f xy2XYZ(const Eigen::Vector2f & xy)
 {
-    float x = clamp(xy.x(), 0.000001f, 0.999999999f);
-    float y = clamp(xy.y(), 0.000001f, 0.999999999f);
+    float x = std::clamp(xy.x(), 0.000001f, 0.999999999f);
+    float y = std::clamp(xy.y(), 0.000001f, 0.999999999f);
 
     if (x + y > 0.9999999f)
     {

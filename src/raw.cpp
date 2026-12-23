@@ -1,4 +1,5 @@
 #include "CVLight/raw.h"
+#include <algorithm>
 #include <cassert>
 
 static const float default_tone_curv_table[] =
@@ -377,9 +378,9 @@ void UserCameraProfile::updateCameraProfile(const CameraProfile & cam_profile,
     camera_white = T_CM_I * cvl::xy2XYZ(xy_white);
 
     float white_scale = 1.0f / camera_white.maxCoeff();
-    camera_white(0) = cvl::clamp(white_scale * camera_white(0), 0.0001f, 1.0f);
-    camera_white(1) = cvl::clamp(white_scale * camera_white(1), 0.0001f, 1.0f);
-    camera_white(2) = cvl::clamp(white_scale * camera_white(2), 0.0001f, 1.0f);
+    camera_white(0) = std::clamp(white_scale * camera_white(0), 0.0001f, 1.0f);
+    camera_white(1) = std::clamp(white_scale * camera_white(1), 0.0001f, 1.0f);
+    camera_white(2) = std::clamp(white_scale * camera_white(2), 0.0001f, 1.0f);
     //0.3457, 0.3585 D50 coord
     Eigen::Matrix3f T_D50_PCS = cvl::BradfordCromaticAdaptationMatrix(
         cvl::xy2XYZ(cvl::D50_white_xy),

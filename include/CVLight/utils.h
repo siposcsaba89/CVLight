@@ -41,18 +41,6 @@ struct Rect2
 typedef Rect2<float> Rect2f;
 typedef Rect2<int32_t> Rect2i;
 
-template<class T, class Compare>
-constexpr const T& clamp(const T& v, const T& lo, const T& hi, Compare comp)
-{
-    return assert(!comp(hi, lo)),
-        comp(v, lo) ? lo : comp(hi, v) ? hi : v;
-}
-template<class T>
-constexpr const T& clamp(const T& v, const T& lo, const T& hi)
-{
-    return clamp(v, lo, hi, std::less<T>());
-}
-
 Eigen::Vector2f XYZ2xy(const Eigen::Vector3f & XYZ);
 Eigen::Vector3f xy2XYZ(const Eigen::Vector2f & xy);
 
