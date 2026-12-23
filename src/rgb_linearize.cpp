@@ -3,6 +3,19 @@
 #include <napalm/gen/programs/linearize.h>
 namespace cvl
 {
+    namespace
+    {
+        float blackLevel(const color::LinearizationInfo & info)
+        {
+            return info.black_level + info.black_delta_h + info.black_delta_v;
+        }
+    }
+
+    float keptBlack(const color::LinearizationInfo & info)
+    {
+        return blackLevel(info) / info.white_level;
+    }
+
     class RGBLinearize::Private
     {
     public:
@@ -24,38 +37,15 @@ namespace cvl
     {
     }
 
-    void RGBLinearize::operator()(
-        const napalm::Img * input, 
-        napalm::Img * linearized_out,
-        const color::LinearizationInfo & linearize_info,
-        napalm::Buffer * lut, 
-        napalm::Img * linear_rgb__out, 
-        const color::MosaicInfo & mosaic_info, 
-        DemosaicMethod demosaic_method, 
-        napalm::Buffer * d_bayer_pattern_matrix,
-        int32_t device_queue_id)
-    {
-        linearize(input,
-            linearized_out, 
-            linearize_info, lut,
-            device_queue_id);
-        demosaic(linearized_out, linear_rgb__out,
-            mosaic_info, 
-            demosaic_method, 
-            d_bayer_pattern_matrix,
-            device_queue_id);
-    }
-
     void RGBLinearize::linearize(
         const napalm::Img * input, 
         napalm::Img * linearized_out, 
         const color::LinearizationInfo & linearize_info, 
         napalm::Buffer * lut, 
+        bool keep_black,
         int32_t device_queue_id)
     {
-        float black_level = linearize_info.black_delta_h + 
-            linearize_info.black_delta_v +
-            linearize_info.black_level;
+        float black_level = keep_black ? 0.0f : blackLevel(linearize_info);
         float scale = 
             1.0f / (linearize_info.white_level - black_level);
 
@@ -96,8 +86,7 @@ namespace cvl
         napalm::Img * linearized_in, 
         napalm::Img * linear_rgb__out, 
         const color::MosaicInfo & mosaic_info, 
-        DemosaicMethod demosaic_method, 
-        napalm::Buffer * d_bayer_pattern_matrix,
+        const DemosaicSettings & settings,
         int32_t device_queue_id)
     {
         int32_t w = linear_rgb__out->img_size.x;
@@ -113,7 +102,11 @@ namespace cvl
             linear_rgb__out,
             int32_t(mosaic_info.pattern),
             w,
-            h);
+            h,
+            settings.black,
+            settings.multipliers[0],
+            settings.multipliers[1],
+            settings.multipliers[2]);
     }
 
 }

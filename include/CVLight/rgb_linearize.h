@@ -1,18 +1,21 @@
 #pragma once
 
-#include <Eigen/Dense>
+#include <array>
 #include <memory>
-#include <string>
 #include <napalm/napalm.h>
 #include <color/sensor.h>
 
 
 namespace cvl
 {
-    enum DemosaicMethod : int32_t
+    struct DemosaicSettings
     {
-        DEMOSAIC_METHOD_DFPD = 0,
+        float black = 0.0f; /// value of black in the input
+        std::array<float, 3> multipliers{1.0f, 1.0f, 1.0f}; /// for neutral colours during the demosaic, at most 1
     };
+
+    /// Black in the output of RGBLinearize::linearize with keep_black.
+    float keptBlack(const color::LinearizationInfo & info);
 
     class RGBLinearize
     {
@@ -21,31 +24,20 @@ namespace cvl
         RGBLinearize(const RGBLinearize &) = delete;
         RGBLinearize & operator =(const RGBLinearize &) = delete;
         ~RGBLinearize();
-        /// do linearization and demosaic conversion
-        void operator()(
-            const napalm::Img * input, /// raw camera data
-            napalm::Img * linearized_out, /// linearized output
-            const color::LinearizationInfo & linearize_info,
-            napalm::Buffer * lut, // lut can be nullptr
-            napalm::Img * linear_rgb__out,
-            const color::MosaicInfo & mosaic_info,
-            DemosaicMethod demosaic_method = DEMOSAIC_METHOD_DFPD,
-            napalm::Buffer * d_bayer_pattern_matrix = nullptr,
-            int32_t device_queue_id = 0);
         /// linearize raw camera bayer data
         void linearize(
             const napalm::Img * input, /// raw camera data
             napalm::Img * linearized_out, /// linearized output
             const color::LinearizationInfo & linearize_info,
-            napalm::Buffer * lut = nullptr,
-            int32_t device_queue_id = 0); // lut can be nullptr
+            napalm::Buffer * lut = nullptr, /// lut can be nullptr
+            bool keep_black = false, /// only divide by the white level, so that no value below black is lost
+            int32_t device_queue_id = 0);
         ///demosaic linearized camera raw data
         void demosaic(
             napalm::Img * linearized_in, /// linearized output
             napalm::Img * linear_rgb__out,
             const color::MosaicInfo & mosaic_info,
-            DemosaicMethod demosaic_method = DEMOSAIC_METHOD_DFPD,
-            napalm::Buffer * d_bayer_pattern_matrix = nullptr,
+            const DemosaicSettings & settings = {},
             int32_t device_queue_id = 0);
     private:
         class Private;

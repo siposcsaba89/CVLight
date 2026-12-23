@@ -42,88 +42,62 @@ inline bool isBlue(int j, int i, int pattern)
 typedef ushort uint16_t;
 typedef uchar uint8_t;
 
-//calculage G_h, G_v, D_h, D_v
+// Local values: LOCAL_BLACK is black and LOCAL_BLACK + LOCAL_RANGE a clipped value of the channel with the multiplier 1.
+#define LOCAL_BLACK 8192.0f
+#define LOCAL_RANGE 57343.0f
+#define DIRECTION_EPSILON 0.005f
+
+inline __attribute__((always_inline)) float estimateGreen(local const ushort * bayer, int index, int step)
+{
+    const float green = -0.25f * bayer[index - 2 * step] + 0.5f * bayer[index - step] + 0.5f * bayer[index] +
+        0.5f * bayer[index + step] - 0.25f * bayer[index + 2 * step];
+    return clamp(green, 0.0f, 65535.0f);
+}
+
 inline void interpolateGreen(local const ushort * bayer, int pattern,
-    local ushort * G_h,local  ushort * G_v,local  float * D_h,local  float * D_v, int j, int i,
+    local ushort * G_h, local ushort * G_v, local float * D_h, local float * D_v, int j, int i,
     int s_w)
 {
-    const float green_filter[]= { -0.25f, 0.5f, 0.5f, 0.5f, -0.25f };
-
-    //RGRGRG.. row
+    const int index = j * s_w + i;
+    const float value = bayer[index];
     if (isRed(j, i, pattern) || isBlue(j, i, pattern))
     {
-        float green_val =
-            green_filter[0] * bayer[j*s_w + i - 2] +
-            green_filter[1] * bayer[j*s_w + i - 1] +
-            green_filter[2] * bayer[j*s_w + i - 0] +
-            green_filter[3] * bayer[j*s_w + i + 1] +
-            green_filter[4] * bayer[j*s_w + i + 2];
-        float G_hh = clamp(green_val, 0.0f, 65535.0f);
-        green_val =
-            green_filter[0] * bayer[j*s_w + i - 2 + 2] +
-            green_filter[1] * bayer[j*s_w + i - 1 + 2] +
-            green_filter[2] * bayer[j*s_w + i - 0 + 2] +
-            green_filter[3] * bayer[j*s_w + i + 1 + 2] +
-            green_filter[4] * bayer[j*s_w + i + 2 + 2];
-        float G_h_2 = clamp(green_val, 0.0f, 65535.0f);
-        green_val =
-            green_filter[0] * bayer[(j - 2)*s_w + i] +
-            green_filter[1] * bayer[(j - 1)*s_w + i] +
-            green_filter[2] * bayer[(j - 0)*s_w + i] +
-            green_filter[3] * bayer[(j + 1)*s_w + i] +
-            green_filter[4] * bayer[(j + 2)*s_w + i];
-        float G_vv = clamp(green_val, 0.0f, 65535.0f);
-        green_val =
-            green_filter[0] * bayer[(j - 2 + 2)*s_w + i] +
-            green_filter[1] * bayer[(j - 1 + 2)*s_w + i] +
-            green_filter[2] * bayer[(j - 0 + 2)*s_w + i] +
-            green_filter[3] * bayer[(j + 1 + 2)*s_w + i] +
-            green_filter[4] * bayer[(j + 2 + 2)*s_w + i];
-        float G_v_2 = clamp(green_val, 0.0f, 65535.0f);
-
-        D_h[j*s_w + i - 0] = fabs((bayer[j*s_w + i - 0] - G_hh) - (bayer[j*s_w + i + 2] - G_h_2));
-        D_v[j*s_w + i - 0] = fabs((bayer[j*s_w + i - 0] - G_vv) - (bayer[(j + 2)*s_w + i] - G_v_2));
-
-        G_h[j*s_w + i - 0] = G_hh;
-        G_v[j*s_w + i - 0] = G_vv;
-        //__syncthreads();
-        //if (threadIdx.x >= 2 && )
-        //mask = () >=
-        //    ();
-        //D_v = C_v - float(C_v.at<float>(j + 2, i)));
+        const float horizontal = estimateGreen(bayer, index, 1);
+        const float vertical = estimateGreen(bayer, index, s_w);
+        D_h[index] = fabs((value - horizontal) - (bayer[index + 2] - estimateGreen(bayer, index + 2, 1)));
+        D_v[index] = fabs((value - vertical) - (bayer[index + 2 * s_w] - estimateGreen(bayer, index + 2 * s_w, s_w)));
+        G_h[index] = convert_ushort_sat_rte(horizontal);
+        G_v[index] = convert_ushort_sat_rte(vertical);
     }
-    //GRGRGRGR .. row
-    else //if (isGreenRed(j, i) || isGreenBlue(j, i))
+    else
     {
-        ushort g = bayer[j*s_w + i - 0];
-        G_h[j*s_w + i - 0] = g;
-        G_v[j*s_w + i - 0] = g;
-        D_h[j*s_w + i - 0] = 0.0f;
-        D_v[j*s_w + i - 0] = 0.0f;
+        G_h[index] = bayer[index];
+        G_v[index] = bayer[index];
+        D_h[index] = 0.0f;
+        D_v[index] = 0.0f;
     }
 }
 
-inline void calculateMaskAndGreenCh(local const ushort * bayer, int pattern,
+// Afterwards G_v holds the green value and G_h the weight of the horizontal direction.
+inline void calculateWeightAndGreenCh(int pattern,
     local ushort * G_h, local ushort * G_v, local const float * D_h, local const float * D_v, int j, int i,
     int s_w)
 {
     if (isRed(j, i, pattern) || isBlue(j, i, pattern))
     {
-        float d_h = D_h[i - 2 + (j - 2) * s_w] + D_h[i - 0 + (j - 2) * s_w] +
+        const float d_h = D_h[i - 2 + (j - 2) * s_w] + D_h[i + (j - 2) * s_w] +
             D_h[i - 1 + (j - 1) * s_w] +
-            3.0f * D_h[i - 2 + (j - 0) * s_w] + 3 * D_h[i - 0 + (j - 0) * s_w] +
+            3.0f * D_h[i - 2 + j * s_w] + 3.0f * D_h[i + j * s_w] +
             D_h[i - 1 + (j + 1) * s_w] +
-            D_h[i - 2 + (j + 2) * s_w] + D_h[i - 0 + (j + 2) * s_w];
+            D_h[i - 2 + (j + 2) * s_w] + D_h[i + (j + 2) * s_w];
 
-        float d_v = D_v[i - 2 + (j - 2) * s_w] + 3 * D_v[i - 0 + (j - 2) * s_w] + D_v[i + 2 + (j - 2) * s_w] +
+        const float d_v = D_v[i - 2 + (j - 2) * s_w] + 3.0f * D_v[i + (j - 2) * s_w] + D_v[i + 2 + (j - 2) * s_w] +
             D_v[i - 1 + (j - 1) * s_w] + D_v[i + 1 + (j - 1) * s_w] +
-            D_v[i - 2 + (j - 0) * s_w] + 3.0f * D_v[i - 0 + (j - 0) * s_w] + D_v[i + 2 + (j - 0) * s_w];
-        float mask = (d_v >= d_h);
-        if (mask > 0)
-        {
-            G_v[i - 0 + (j - 0) * s_w] = G_h[i - 0 + (j - 0) * s_w];
-        }
-        G_h[i - 0 + (j - 0) * s_w] = mask;
+            D_v[i - 2 + j * s_w] + 3.0f * D_v[i + j * s_w] + D_v[i + 2 + j * s_w];
+        const float weight = d_v * d_v / (d_v * d_v + d_h * d_h + DIRECTION_EPSILON);
+        const int index = i + j * s_w;
+        G_v[index] = convert_ushort_sat_rte(mix((float)G_v[index], (float)G_h[index], weight));
+        G_h[index] = convert_ushort_sat_rte(weight * 65535.0f);
     }
 }
 
@@ -141,54 +115,32 @@ inline void calculateRedBlueOnGreenCh(local const ushort * bayer, int pattern,
 
     if (isGreenRed(j, i, pattern))
     {
-        R[j * s_w + i] = clamp(r, 0.0f, 65535.0f);
-        B[j * s_w + i] = clamp(b, 0.0f, 65535.0f);
+        R[j * s_w + i] = convert_ushort_sat_rte(r);
+        B[j * s_w + i] = convert_ushort_sat_rte(b);
     }
     else if (isGreenBlue(j, i, pattern))
     {
-        B[j * s_w + i] = clamp(r, 0.0f, 65535.0f);
-        R[j * s_w + i] = clamp(b, 0.0f, 65535.0f);
+        B[j * s_w + i] = convert_ushort_sat_rte(r);
+        R[j * s_w + i] = convert_ushort_sat_rte(b);
     }
 }
 
 inline void calculateRedBlueOnRedBlueCh(local const ushort * bayer, int pattern,
-    local ushort * mask,
-    local ushort * R,local  ushort * B, int j, int i,
+    local const ushort * weight,
+    local ushort * R, local ushort * B, int j, int i,
     int s_w)
 {
-    //g = G.at<uint8_t>(j, i);
-    if (isBlue(j, i, pattern))
+    const bool blue = isBlue(j, i, pattern);
+    if (blue || isRed(j, i, pattern))
     {
-        float r = 0, b = bayer[j * s_w + i];
-        if (mask[j * s_w + i] > 0)
-        {
-            r = b + (R[j*s_w + i - 1] + R[j*s_w + i + 1]) / 2.f -
-                (B[j*s_w + i - 1] + B[j*s_w + i + 1]) / 2.f;
-        }
-        else
-        {
-            r = b + (R[(j - 1)*s_w + i] + R[(j + 1)*s_w + i]) / 2.f -
-                (B[(j - 1)*s_w + i] + B[(j + 1)*s_w + i]) / 2.f;
-        }
-        R[j * s_w + i] = clamp(r, 0.0f, 65535.0f);
-        B[j * s_w + i] = b;
-
-    }
-    else if (isRed(j, i, pattern))
-    {
-        float r = bayer[j * s_w + i], b = 0;
-        if (mask[j * s_w + i])
-        {
-            b = r + (B[j*s_w + i - 1] + B[j*s_w + i + 1]) / 2.f -
-                (R[j*s_w + i - 1] + R[j*s_w + i + 1]) / 2.f;
-        }
-        else
-        {
-            b = r + (B[(j - 1)*s_w + i] + B[(j + 1)*s_w + i]) / 2.f -
-                (R[(j - 1)*s_w + i] + R[(j + 1)*s_w + i]) / 2.f;
-        }
-        R[j * s_w + i] = r;
-        B[j * s_w + i] = clamp(b, 0.0f, 65535.0f);
+        const int index = j * s_w + i;
+        const float horizontal = ((float)R[index - 1] + R[index + 1] - B[index - 1] - B[index + 1]) * 0.5f;
+        const float vertical = ((float)R[index - s_w] + R[index + s_w] - B[index - s_w] - B[index + s_w]) * 0.5f;
+        const float difference = mix(vertical, horizontal, weight[index] / 65535.0f);
+        const ushort own = bayer[index];
+        const ushort other = convert_ushort_sat_rte(own + (blue ? difference : -difference));
+        R[index] = blue ? other : own;
+        B[index] = blue ? own : other;
     }
 }
 // Work-group / output tile size. The host must launch this kernel with a
@@ -197,9 +149,9 @@ inline void calculateRedBlueOnRedBlueCh(local const ushort * bayer, int pattern,
 
 // Halo of the local tile around the 16x16 output tile, derived by tracing the
 // read footprint of every stage back from the output (tile coords, output = [0,15]):
-//   stage 4 calculateRedBlueOnRedBlueCh at [0,15]  reads R/B at +-1, mask at 0
+//   stage 4 calculateRedBlueOnRedBlueCh at [0,15]  reads R/B at +-1, weight at 0
 //   stage 3 calculateRedBlueOnGreenCh   at [-1,16] reads G at +-1, bayer at +-1
-//   stage 2 calculateMaskAndGreenCh     at [-2,17] reads D_h/D_v at -2..+2
+//   stage 2 calculateWeightAndGreenCh   at [-2,17] reads D_h/D_v at -2..+2
 //   stage 1 interpolateGreen            at [-4,19] reads bayer at -2..+4
 //   => bayer is needed at [-6,23]: 6 pixels before, 8 pixels after the output tile.
 // DFPD_HALO_LO must be even so that the local-tile Bayer parity equals the global one.
@@ -237,7 +189,7 @@ inline void loadDataFromBuffer(local ushort * bayer, global const uint16_t * bay
 }
 
 inline void loadDataFromImage(local ushort * bayer, read_only image2d_t bayer_in,
-    const int w, const int h)
+    const int w, const int h, const int pattern, const float black, const float3 multipliers)
 {
     const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
         CLK_ADDRESS_CLAMP_TO_EDGE |
@@ -252,8 +204,9 @@ inline void loadDataFromImage(local ushort * bayer, read_only image2d_t bayer_in
     {
         const int gx = dfpdMirror(org_x + idx % DFPD_S_W, w);
         const int gy = dfpdMirror(org_y + idx / DFPD_S_W, h);
-        bayer[idx] = convert_ushort_sat_rte(
-            read_imagef(bayer_in, samplerA, (int2)(gx, gy)).x * 65535.0f);
+        const float value = (read_imagef(bayer_in, samplerA, (int2)(gx, gy)).x - black) / (1.0f - black);
+        const float multiplier = isRed(gy, gx, pattern) ? multipliers.x : isBlue(gy, gx, pattern) ? multipliers.z : multipliers.y;
+        bayer[idx] = convert_ushort_sat_rte(value * multiplier * LOCAL_RANGE + LOCAL_BLACK);
     }
     barrier(CLK_LOCAL_MEM_FENCE);
 }
@@ -280,12 +233,12 @@ demosaic_dfpd(local const ushort * bayer, int bayer_pattern,
     }
     barrier(CLK_LOCAL_MEM_FENCE);
 
-    // stage 2: direction mask (into G_h) and green (into G_v) at [-2, 17]
+    // stage 2: direction weight (into G_h) and green (into G_v) at [-2, 17]
     {
         const int n = THREADS_PER_BLOCK + 4;
         const int o = DFPD_HALO_LO - 2;
         for (int idx = lid; idx < n * n; idx += lsize)
-            calculateMaskAndGreenCh(bayer, bayer_pattern, G_h, G_v, D_h, D_v,
+            calculateWeightAndGreenCh(bayer_pattern, G_h, G_v, D_h, D_v,
                 o + idx / n, o + idx % n, s_w);
     }
     barrier(CLK_LOCAL_MEM_FENCE);
@@ -418,7 +371,11 @@ void dfpd_demosaic_image_image_avalue_kernel(
     write_only image2d_t rgb_out,
     int bayer_pattern,
     int w,
-    int h)
+    int h,
+    float black,
+    float red,
+    float green,
+    float blue)
 {
     // global size is rounded up to a multiple of THREADS_PER_BLOCK; every work-item
     // must still take part in the tile load / barriers, only the final write is guarded.
@@ -437,7 +394,8 @@ void dfpd_demosaic_image_image_avalue_kernel(
 
     // Every local entry read by the stages is written by a previous stage (see the
     // halo derivation above), so no zero initialisation is necessary.
-    loadDataFromImage(bayer, bayer_in, w, h);
+    const float3 multipliers = (float3)(red, green, blue);
+    loadDataFromImage(bayer, bayer_in, w, h, bayer_pattern, black, multipliers);
 
     demosaic_dfpd(bayer, bayer_pattern,
         R, B, G_v, G_h,
@@ -448,12 +406,8 @@ void dfpd_demosaic_image_image_avalue_kernel(
 
     if (jj < h && ii < w)
     {
-        write_imagef(rgb_out,
-            (int2)(ii, jj) ,
-            (float4)(
-                R[i + j * s_w] / 65535.0f,
-                G_v[i + j * s_w] / 65535.0f,
-                B[i + j * s_w] / 65535.0f,
-                1.0f));
+        const int index = i + j * s_w;
+        const float3 colour = ((float3)(R[index], G_v[index], B[index]) - LOCAL_BLACK) / (LOCAL_RANGE * multipliers);
+        write_imagef(rgb_out, (int2)(ii, jj), (float4)(clamp(colour, 0.0f, 1.0f), 1.0f));
     }
 }
