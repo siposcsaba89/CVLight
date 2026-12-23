@@ -4,7 +4,7 @@
 #include <memory>
 #include <string>
 #include <napalm/napalm.h>
-#include "CVLight/raw.h"
+#include <color/sensor.h>
 
 // DATA_COLLECTION_ENABLED is set by CMake (option CVLIGHT_DATA_COLLECTION), never here
 
@@ -26,10 +26,10 @@ namespace cvl
         void operator()(
             const napalm::Img * input, /// raw camera data
             napalm::Img * linearized_out, /// linearized output
-            const LinearizationInfo & linearize_info,
+            const color::LinearizationInfo & linearize_info,
             napalm::Buffer * lut, // lut can be nullptr
             napalm::Img * linear_rgb__out,
-            const MosaicInfo & mosaic_info,
+            const color::MosaicInfo & mosaic_info,
             DemosaicMethod demosaic_method = DEMOSAIC_METHOD_DFPD,
             napalm::Buffer * d_bayer_pattern_matrix = nullptr,
             int32_t device_queue_id = 0);
@@ -37,14 +37,14 @@ namespace cvl
         void linearize(
             const napalm::Img * input, /// raw camera data
             napalm::Img * linearized_out, /// linearized output
-            const LinearizationInfo & linearize_info,
+            const color::LinearizationInfo & linearize_info,
             napalm::Buffer * lut = nullptr,
             int32_t device_queue_id = 0); // lut can be nullptr
         ///demosaic linearized camera raw data
         void demosaic(
             napalm::Img * linearized_in, /// linearized output
             napalm::Img * linear_rgb__out,
-            const MosaicInfo & mosaic_info,
+            const color::MosaicInfo & mosaic_info,
             DemosaicMethod demosaic_method = DEMOSAIC_METHOD_DFPD,
             napalm::Buffer * d_bayer_pattern_matrix = nullptr,
             int32_t device_queue_id = 0);

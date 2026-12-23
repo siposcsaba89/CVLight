@@ -1,18 +1,18 @@
 #include "CVLight/camera_look.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
 #include <boost/filesystem.hpp>
 #include <opencv2/core.hpp>
-#include "CVLight/cv_light.h"
+#include <color/camera_look.h>
 
 namespace cvl
 {
 namespace
 {
-const int CURVE_SAMPLES = 1024;
 const uint32_t MAX_DIVISIONS = 1024;
 
 void appendNumbers(const cv::FileNode & node, std::vector<float> & values)
@@ -40,29 +40,13 @@ std::vector<float> numbers(const cv::FileNode & node, size_t count = 0)
     return values;
 }
 
-float interpolate(const std::vector<float> & x, const std::vector<float> & y, float v)
-{
-    const size_t i = std::upper_bound(x.begin(), x.end(), v) - x.begin();
-    if (i == 0)
-        return y.front();
-    if (i == x.size())
-        return y.back();
-    return y[i - 1] + (y[i] - y[i - 1]) * (v - x[i - 1]) / (x[i] - x[i - 1]);
-}
-
-void requireIncreasing(const std::vector<float> & x)
-{
-    if (std::adjacent_find(x.begin(), x.end(), std::greater_equal<float>()) != x.end())
-        throw std::runtime_error("knots must increase");
-}
-
-HueSatMap readHueSatMap(const cv::FileNode & node)
+color::HueSatMap readHueSatMap(const cv::FileNode & node)
 {
     const std::vector<float> dims = numbers(node["dims"], 3);
     for (float d : dims)
         if (d < 1.0f || d > MAX_DIVISIONS)
             throw std::runtime_error("bad hue/sat map size");
-    HueSatMap map;
+    color::HueSatMap map;
     map.hue_divisions = static_cast<uint32_t>(dims[0]);
     map.sat_divisions = static_cast<uint32_t>(dims[1]);
     map.val_divisions = static_cast<uint32_t>(dims[2]);
@@ -81,36 +65,34 @@ HueSatMap readHueSatMap(const cv::FileNode & node)
     return map;
 }
 
-std::shared_ptr<CameraLook> readLook(const cv::FileNode & root)
+template <size_t N>
+void readArray(const cv::FileNode & node, std::array<float, N> & values)
 {
-    const std::vector<float> x = numbers(root["tone_curve"]["x"]);
-    const std::vector<float> y = numbers(root["tone_curve"]["y"], x.size());
-    requireIncreasing(x);
-    auto look = std::make_shared<CameraLook>();
-    look->curve.resize(CURVE_SAMPLES);
-    for (int i = 0; i < CURVE_SAMPLES; ++i)
-    {
-        const float root_x = i / (CURVE_SAMPLES - 1.0f);
-        look->curve[i] = interpolate(x, y, root_x * root_x);
-    }
+    std::ranges::copy(numbers(node, N), values.begin());
+}
 
+color::CameraLookData readLook(const cv::FileNode & root)
+{
+    color::CameraLookData data;
+    if (!root["picture_style"].empty())
+        data.picture_style = root["picture_style"].string();
+    data.provisional = root["quality"].string() != "good";
+    data.camera_to_srgb = Eigen::Map<const Eigen::Matrix<float, 3, 3, Eigen::RowMajor>>(
+        numbers(root["matrix_cam_wb_to_srgb"], 9).data());
+    data.curve_x = numbers(root["tone_curve"]["x"]);
+    data.curve_y = numbers(root["tone_curve"]["y"], data.curve_x.size());
     const cv::FileNode stage = root["colour_stage"];
     if (!stage.empty())
     {
-        const std::vector<float> luma = numbers(stage["luma_weights"], 3);
-        const std::vector<float> chroma = numbers(stage["chroma_matrix_cb_cr"], 4);
-        const std::vector<float> knots = numbers(stage["saturation"]["luma"], CameraLook::SATURATION_KNOTS);
-        const std::vector<float> gains = numbers(stage["saturation"]["gain"], CameraLook::SATURATION_KNOTS);
-        requireIncreasing(knots);
-        if (luma[1] <= 0.0f)
-            throw std::runtime_error("bad luma weights");
-        if (*std::min_element(gains.begin(), gains.end()) <= 0.0f)
-            throw std::runtime_error("saturation must be positive");
-        auto out = look->stage.begin();
-        for (const std::vector<float> * part : {&luma, &chroma, &knots, &gains})
-            out = std::copy(part->begin(), part->end(), out);
+        data.colour_stage.emplace();
+        readArray(stage["luma_weights"], data.colour_stage->luma_weights);
+        readArray(stage["chroma_matrix_cb_cr"], data.colour_stage->chroma_matrix);
+        readArray(stage["saturation"]["luma"], data.colour_stage->saturation_luma);
+        readArray(stage["saturation"]["gain"], data.colour_stage->saturation_gain);
     }
-    return look;
+    if (!root["hue_sat_map"].empty())
+        data.hue_sat_map = readHueSatMap(root["hue_sat_map"]);
+    return data;
 }
 
 bool listsCamera(const cv::FileNode & cameras, const std::string & camera_name)
@@ -122,28 +104,8 @@ bool listsCamera(const cv::FileNode & cameras, const std::string & camera_name)
 }
 }
 
-Eigen::Matrix3f forwardMatrixFromSrgb(const Eigen::Matrix3f & camera_to_srgb)
-{
-    Eigen::Matrix3f srgb_to_pcs;
-    srgb_to_pcs << 0.4361f, 0.3851f, 0.1431f,
-                   0.2225f, 0.7169f, 0.0606f,
-                   0.0139f, 0.0971f, 0.7141f;
-    const Eigen::Matrix3f m = srgb_to_pcs * camera_to_srgb;
-    const Eigen::Vector3f white = xy2XYZ(D50_white_xy);
-    const Eigen::Vector3f sums = m.rowwise().sum();
-    return white.cwiseQuotient(sums).asDiagonal() * m;
-}
-
-Eigen::Matrix3f colorMatrixFromForward(const Eigen::Matrix3f & forward, float temperature,
-    const Eigen::Vector3f & neutral)
-{
-    const Eigen::Matrix3f to_pcs = BradfordCromaticAdaptationMatrix(
-        xy2XYZ(CCT2xy(temperature)), xy2XYZ(D50_white_xy));
-    return neutral.asDiagonal() * forward.inverse() * to_pcs;
-}
-
 bool loadCameraLook(const std::string & file, const std::string & camera_name,
-    const CameraProfile & base, CameraProfile & profile)
+    const color::CameraProfile & base, color::CameraProfile & profile)
 {
     try
     {
@@ -154,35 +116,10 @@ bool loadCameraLook(const std::string & file, const std::string & camera_name,
         if (!listsCamera(root["cameras"], camera_name))
             return false;
 
-        const std::vector<float> matrix = numbers(root["matrix_cam_wb_to_srgb"], 9);
-        const Eigen::Matrix3f forward = forwardMatrixFromSrgb(
-            Eigen::Map<const Eigen::Matrix<float, 3, 3, Eigen::RowMajor>>(matrix.data()));
-        if (!forward.allFinite() || std::abs(forward.determinant()) < 1e-4f)
-            throw std::runtime_error("singular matrix");
-
-        CameraProfile result;
-        result.name = "Camera look";
-        if (!root["picture_style"].empty())
-            result.name += ": " + root["picture_style"].string();
-        if (root["quality"].string() != "good")
-            result.name += " (provisional)";
-        result.look = readLook(root);
-        if (!root["hue_sat_map"].empty())
-            result.hue_sat_map.push_back(readHueSatMap(root["hue_sat_map"]));
-        result.calibration_temperatures = base.calibration_temperatures;
-        for (size_t i = 0; i < base.T_ColorMatrices.size(); ++i)
-        {
-            const float temperature = base.calibration_temperatures.at(i);
-            if (temperature <= 0.0f)
-                return false;
-            const Eigen::Vector3f neutral = base.T_ColorMatrices[i] * xy2XYZ(CCT2xy(temperature));
-            result.T_ColorMatrices.push_back(colorMatrixFromForward(forward, temperature, neutral));
-            result.T_ForwardMatrices.push_back(forward);
-            result.T_CameraCalibrations.push_back(Eigen::Matrix3f::Identity());
-        }
-        result.T_AB = Eigen::Matrix3f::Identity();
-        result.total_baseline_exposure = 0.0f;
-        profile = result;
+        const auto result = color::makeCameraLookProfile(readLook(root), base);
+        if (!result)
+            throw std::runtime_error(result.error());
+        profile = *result;
         return true;
     }
     catch (const std::exception & e)
@@ -193,7 +130,7 @@ bool loadCameraLook(const std::string & file, const std::string & camera_name,
 }
 
 bool findCameraLook(const std::string & directory, const std::string & camera_name,
-    const CameraProfile & base, CameraProfile & profile)
+    const color::CameraProfile & base, color::CameraProfile & profile)
 {
     namespace fs = boost::filesystem;
     std::vector<std::string> files;

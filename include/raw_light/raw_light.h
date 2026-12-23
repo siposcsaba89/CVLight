@@ -4,6 +4,7 @@
 #include <fstream>
 #include <memory>
 #include <CVLight/cv_light.h>
+#include <color/profile.h>
 #include <opencv2/opencv.hpp>
 class dng_negative;
 class dng_file_stream;
@@ -35,12 +36,12 @@ namespace rl
     {
         void setCameraNeutral(const Eigen::Vector3f & cam_neutral);
 
-        cvl::MosaicInfo mosaic_info;
+        color::MosaicInfo mosaic_info;
         cvl::ExifInfo exif_info;
         const uint8_t * img_data = nullptr;
-        cvl::Rect2i bounds;
+        color::Rect2i bounds;
 
-        std::vector<cvl::CameraProfile> camera_profiles;
+        std::vector<color::CameraProfile> camera_profiles;
         bool approximate_profile = false; /// the file contains no complete colour profile
 
         Eigen::Vector3f camera_neutral;
@@ -49,7 +50,7 @@ namespace rl
         float stage3_gain;
         float shadow_scale;
 
-        cvl::LinearizationInfo linearization_info;
+        color::LinearizationInfo linearization_info;
         std::string fname;
     };
 

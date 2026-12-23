@@ -14,6 +14,10 @@ if (NOT TARGET ::plutils)
 endif()
 
 
+if (NOT TARGET ::color)
+    find_package(color REQUIRED)
+endif()
+
 if (NOT TARGET ::rawdecode)
     find_package(rawdecode REQUIRED)
 endif()
@@ -36,9 +40,6 @@ find_package(Boost CONFIG REQUIRED COMPONENTS
 
 set(PUBLIC_HDRS
     include/CVLight/cv_light.h
-    include/CVLight/color_temperature.h
-    include/CVLight/utils.h
-    include/CVLight/raw.h
     include/CVLight/camera_look.h
     include/CVLight/convert.h
     include/CVLight/rgb_linearize.h
@@ -50,9 +51,6 @@ set(PUBLIC_HDRS
 
 set(SRCS 
     src/cv_light.cpp
-    src/color_temperature.cpp
-    src/utils.cpp
-    src/raw.cpp
     src/camera_look.cpp
     src/convert.cpp
     src/rgb_linearize.cpp
@@ -137,7 +135,7 @@ source_group("src\\raw_light" FILES ${SRCS_RAWLIGHT})
 
 target_link_libraries(${PROJECT_NAME} 
     PUBLIC 
-        ::napalm Eigen3::Eigen ::plutils ::rawdecode
+        ::color ::napalm Eigen3::Eigen ::plutils ::rawdecode
         Boost::filesystem
         Boost::disable_autolinking
         Boost::dynamic_linking

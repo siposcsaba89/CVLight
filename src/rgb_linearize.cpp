@@ -35,10 +35,10 @@ namespace cvl
     void RGBLinearize::operator()(
         const napalm::Img * input, 
         napalm::Img * linearized_out,
-        const LinearizationInfo & linearize_info,
+        const color::LinearizationInfo & linearize_info,
         napalm::Buffer * lut, 
         napalm::Img * linear_rgb__out, 
-        const MosaicInfo & mosaic_info, 
+        const color::MosaicInfo & mosaic_info, 
         DemosaicMethod demosaic_method, 
         napalm::Buffer * d_bayer_pattern_matrix,
         int32_t device_queue_id)
@@ -57,7 +57,7 @@ namespace cvl
     void RGBLinearize::linearize(
         const napalm::Img * input, 
         napalm::Img * linearized_out, 
-        const LinearizationInfo & linearize_info, 
+        const color::LinearizationInfo & linearize_info, 
         napalm::Buffer * lut, 
         int32_t device_queue_id)
     {
@@ -103,7 +103,7 @@ namespace cvl
     void RGBLinearize::demosaic(
         napalm::Img * linearized_in, 
         napalm::Img * linear_rgb__out, 
-        const MosaicInfo & mosaic_info, 
+        const color::MosaicInfo & mosaic_info, 
         DemosaicMethod demosaic_method, 
         napalm::Buffer * d_bayer_pattern_matrix,
         int32_t device_queue_id)

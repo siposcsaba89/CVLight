@@ -3,7 +3,6 @@
 #include <Eigen/Dense>
 #include <memory>
 #include <napalm/napalm.h>
-#include "CVLight/raw.h"
 namespace cvl
 {
     class Histogram

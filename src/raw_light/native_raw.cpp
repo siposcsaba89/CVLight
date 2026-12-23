@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numeric>
-#include <CVLight/camera_look.h>
+#include <color/camera_look.h>
 
 namespace rl
 {
@@ -18,15 +18,15 @@ const std::array<float, 9> FALLBACK_MATRIX{{1.68522f, -0.93164f, 0.24642f,
                                             -0.27098f, 1.63978f, -0.36881f,
                                             -0.06802f, -0.39439f, 1.46240f}};
 
-cvl::MosaicInfo::Pattern patternAt(const std::array<uint8_t, 4> & cfa, int x, int y)
+color::MosaicInfo::Pattern patternAt(const std::array<uint8_t, 4> & cfa, int x, int y)
 {
     const int first = cfa[(y & 1) * 2 + (x & 1)];
     const int right = cfa[(y & 1) * 2 + ((x + 1) & 1)];
     if (first == 0)
-        return cvl::MosaicInfo::PATTERN_RGGB;
+        return color::MosaicInfo::PATTERN_RGGB;
     if (first == 2)
-        return cvl::MosaicInfo::PATTERN_BGGR;
-    return right == 0 ? cvl::MosaicInfo::PATTERN_GRBG : cvl::MosaicInfo::PATTERN_GBRG;
+        return color::MosaicInfo::PATTERN_BGGR;
+    return right == 0 ? color::MosaicInfo::PATTERN_GRBG : color::MosaicInfo::PATTERN_GBRG;
 }
 
 Eigen::Vector3f neutralFromGain(const std::array<float, 3> & gain)
@@ -45,11 +45,11 @@ const rawdecode::WhiteBalancePreset & nearestPreset(const std::vector<rawdecode:
         });
 }
 
-cvl::CameraProfile makeProfile(const rawdecode::Info & info)
+color::CameraProfile makeProfile(const rawdecode::Info & info)
 {
-    cvl::CameraProfile profile;
+    color::CameraProfile profile;
     profile.name = "Built-in";
-    const Eigen::Matrix3f forward = cvl::forwardMatrixFromSrgb(
+    const Eigen::Matrix3f forward = color::forwardMatrixFromSrgb(
         Eigen::Map<const Eigen::Matrix<float, 3, 3, Eigen::RowMajor>>(
             (info.has_maker_matrix ? info.maker_matrix : FALLBACK_MATRIX).data()));
     std::vector<std::pair<float, Eigen::Vector3f>> whites(2,
@@ -67,7 +67,7 @@ cvl::CameraProfile makeProfile(const rawdecode::Info & info)
     for (const auto & white : whites)
     {
         profile.calibration_temperatures.push_back(white.first);
-        profile.T_ColorMatrices.push_back(cvl::colorMatrixFromForward(forward, white.first, white.second));
+        profile.T_ColorMatrices.push_back(color::colorMatrixFromForward(forward, white.first, white.second));
         profile.T_ForwardMatrices.push_back(forward);
         profile.T_CameraCalibrations.push_back(Eigen::Matrix3f::Identity());
     }
@@ -119,11 +119,11 @@ cv::Mat decodeJpegRgb(const std::vector<uint8_t> & jpeg)
 
 void fillRawImage(const rawdecode::Info & info, RawImage & image)
 {
-    image.mosaic_info.data_format = napalm::DATA_TYPE_UNORM_INT16;
+    image.mosaic_info.data_format = color::SampleType::UInt16;
     image.mosaic_info.pattern = patternAt(info.cfa, info.crop.x, info.crop.y);
-    image.bounds = cvl::Rect2i(0, 0, info.width, info.height);
+    image.bounds = color::Rect2i(0, 0, info.width, info.height);
     image.linearization_info.active_area =
-        cvl::Rect2i(info.crop.x, info.crop.y, info.crop.width, info.crop.height);
+        color::Rect2i(info.crop.x, info.crop.y, info.crop.width, info.crop.height);
     image.linearization_info.black_level =
         std::accumulate(info.black.begin(), info.black.end(), 0.0f) / info.black.size();
     image.linearization_info.white_level = info.white;

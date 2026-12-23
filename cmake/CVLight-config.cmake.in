@@ -1,5 +1,6 @@
 include(CMakeFindDependencyMacro)
 find_dependency(Eigen3 CONFIG)
+find_dependency(color)
 find_dependency(plutils)
 find_dependency(rawdecode)
 find_dependency(napalm)

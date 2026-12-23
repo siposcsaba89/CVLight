@@ -546,14 +546,14 @@ RawFileLoaderStatus RawFileLoader::openImpl(napalm::Context * ctx)
                 m_raw_image.img_data = m_raw_buffer.data();
             }
             m_raw_image.mosaic_info.data_format = dng_buffer.fPixelType == ttShort ?
-                napalm::DATA_TYPE_UNORM_INT16 : napalm::DATA_TYPE_UNORM_INT8;
+                color::SampleType::UInt16 : color::SampleType::UInt8;
         }
-        m_raw_image.bounds = cvl::Rect2i(dng_buffer.Area().l, dng_buffer.Area().t,
+        m_raw_image.bounds = color::Rect2i(dng_buffer.Area().l, dng_buffer.Area().t,
             dng_buffer.Area().r, dng_buffer.Area().b);
         for (uint32_t i = 0; i < m_dng_negative->ProfileCount(); ++i)
         {
             auto & dng_prof = m_dng_negative->ProfileByIndex(i);
-            cvl::CameraProfile prof;
+            color::CameraProfile prof;
             for (int cm = 0; cm < 2; ++cm)
             {
                 bool has_mat = (cm == 0 ? dng_prof.HasColorMatrix1() :
@@ -644,14 +644,14 @@ RawFileLoaderStatus RawFileLoader::openImpl(napalm::Context * ctx)
                 dng_prof.CalibrationTemperature1();
                 if (cm == 0)
                     prof.calibration_temperatures.push_back(
-                        cvl::illuminantToTemperature(dng_prof.CalibrationIlluminant1()));
+                        color::illuminantToTemperature(dng_prof.CalibrationIlluminant1()));
                 else
                     prof.calibration_temperatures.push_back(
-                        cvl::illuminantToTemperature(dng_prof.CalibrationIlluminant2()));
+                        color::illuminantToTemperature(dng_prof.CalibrationIlluminant2()));
             
                 if (dng_prof.HasHueSatDeltas())
                 {
-                    cvl::HueSatMap hsm;
+                    color::HueSatMap hsm;
                     auto map1 = (cm == 0 ? dng_prof.HueSatDeltas1() : dng_prof.HueSatDeltas2());
 
                     if (!map1.IsValid())
@@ -767,7 +767,7 @@ RawFileLoaderStatus RawFileLoader::openImpl(napalm::Context * ctx)
             auto & lt = prof.look_table;
             if (dng_prof.HasLookTable())
             {
-                lt.reset(new cvl::HueSatMap());
+                lt.reset(new color::HueSatMap());
             
                 if (!dng_prof.LookTable().IsValid())
                 { 
@@ -856,29 +856,29 @@ RawFileLoaderStatus RawFileLoader::openImpl(napalm::Context * ctx)
                         mi->fCFAPattern[j][i];
                 }
             }
-            mmi.pattern = cvl::MosaicInfo::PATTERN_RGGB;
+            mmi.pattern = color::MosaicInfo::PATTERN_RGGB;
         }
         else if (mi->fCFAPatternSize.v == 2 || mi->fCFAPatternSize.h == 2)
         {
             if (mi->fCFAPattern[0][0] == 0 && mi->fCFAPattern[0][1] == 1 &&
                 mi->fCFAPattern[1][0] == 1 && mi->fCFAPattern[1][1] == 2)
             {
-                m_raw_image.mosaic_info.pattern = cvl::MosaicInfo::PATTERN_RGGB;
+                m_raw_image.mosaic_info.pattern = color::MosaicInfo::PATTERN_RGGB;
             }
             else if (mi->fCFAPattern[0][0] == 2 && mi->fCFAPattern[0][1] == 1 &&
                 mi->fCFAPattern[1][0] == 1 && mi->fCFAPattern[1][1] == 0)
             {
-                m_raw_image.mosaic_info.pattern = cvl::MosaicInfo::PATTERN_BGGR;
+                m_raw_image.mosaic_info.pattern = color::MosaicInfo::PATTERN_BGGR;
             }
             else if (mi->fCFAPattern[0][0] == 1 && mi->fCFAPattern[0][1] == 0 &&
                 mi->fCFAPattern[1][0] == 2 && mi->fCFAPattern[1][1] == 1)
             {
-                m_raw_image.mosaic_info.pattern = cvl::MosaicInfo::PATTERN_GRBG;
+                m_raw_image.mosaic_info.pattern = color::MosaicInfo::PATTERN_GRBG;
             }
             else if (mi->fCFAPattern[0][0] == 1 && mi->fCFAPattern[0][1] == 2 &&
                 mi->fCFAPattern[1][0] == 0 && mi->fCFAPattern[1][1] == 1)
             {
-                m_raw_image.mosaic_info.pattern = cvl::MosaicInfo::PATTERN_GBRG;
+                m_raw_image.mosaic_info.pattern = color::MosaicInfo::PATTERN_GBRG;
             }
             else
             {
@@ -906,7 +906,7 @@ RawFileLoaderStatus RawFileLoader::openImpl(napalm::Context * ctx)
             float(li->fBlackLevel[0][0][0]);
         m_raw_image.linearization_info.white_level =
             float(li->fWhiteLevel[0]);
-        m_raw_image.linearization_info.active_area = cvl::Rect2i(
+        m_raw_image.linearization_info.active_area = color::Rect2i(
             li->fActiveArea.l,
             li->fActiveArea.t,
             li->fActiveArea.r - li->fActiveArea.l,
