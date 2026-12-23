@@ -297,7 +297,9 @@ inline float4 readCubic(read_only image2d_t img, const global float * camera_whi
     return max(sum, 0.0f);
 }
 
-#define PLACE_SIZE 9
+#define IS_MOVED 9
+#define IS_BRIGHTENED 10
+#define LENS 11
 #define SCALE_TERMS 7
 
 // By how much a scale is above or below 1.
@@ -310,9 +312,11 @@ inline float radialChange(const global float * terms, const float distance)
     return sum;
 }
 
-// T: the matrix to the photo, then 1 when the lens is corrected or 0. After it, in pixels of the photo:
+// T: the matrix to the photo, then 1 when the lens moves the colours or 0, then 1 when it darkens the corners or 0. If one
+// of them is 1, it goes on in pixels of the photo with:
 // distortion: centre x and y, 1 / unit, terms
 // fringes: centre x and y, 1 / unit, terms of red, x and y by which all of red is moved, the same for blue
+// vignetting: centre x and y, 1 / unit, terms of the light that is left
 __attribute__((always_inline))
 inline float4 readPhoto(
     read_only image2d_t img,
@@ -324,9 +328,9 @@ inline float4 readPhoto(
     const float2 across = (float2)(T[0], T[3]);
     const float2 down = (float2)(T[1], T[4]);
     const bool is_smaller = max(length(across), length(down)) >= 1.001f;
-    if (T[PLACE_SIZE] != 0.0f)
+    if (T[IS_MOVED] != 0.0f)
     {
-        const global float * distortion = T + PLACE_SIZE + 1;
+        const global float * distortion = T + LENS;
         const float2 from_middle = centre - (float2)(distortion[0], distortion[1]);
         const float change = radialChange(distortion + 3, length(from_middle) * distortion[2]);
         const float2 green = centre + from_middle * change;
@@ -365,6 +369,17 @@ inline float4 readPhoto(
     return read_imagef(img, samplerA, centre);
 }
 
+__attribute__((always_inline))
+inline float2 placeOfGreen(const global float * T, int x, int y)
+{
+    const float2 centre = convertToPreview(T, x, y);
+    if (T[IS_MOVED] == 0.0f)
+        return centre;
+    const global float * distortion = T + LENS;
+    const float2 from_middle = centre - (float2)(distortion[0], distortion[1]);
+    return centre + from_middle * radialChange(distortion + 3, length(from_middle) * distortion[2]);
+}
+
 // Lenses put purple light next to very bright areas. It is taken away where the same purple is not found on the other side,
 // a few pixels further from the bright area.
 __attribute__((always_inline))
@@ -387,13 +402,7 @@ inline float4 readWithoutPurple(
     const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
         CLK_ADDRESS_CLAMP_TO_EDGE |
         CLK_FILTER_LINEAR;
-    float2 centre = convertToPreview(T, x, y);
-    if (T[PLACE_SIZE] != 0.0f)
-    {
-        const global float * distortion = T + PLACE_SIZE + 1;
-        const float2 from_middle = centre - (float2)(distortion[0], distortion[1]);
-        centre += from_middle * radialChange(distortion + 3, length(from_middle) * distortion[2]);
-    }
+    const float2 centre = placeOfGreen(T, x, y);
     float share = 0.0f;
     float2 to_bright = 0.0f;
     for (int i = 0; i < 8; ++i)
@@ -418,6 +427,24 @@ inline float4 readWithoutPurple(
     const float highest = grey + usual * colour.y;
     const float3 repaired = (float3)(min(colour.x, highest), grey, min(colour.z, highest));
     return (float4)(mix(colour, repaired, share) * white, rgb.w);
+}
+
+// Never darker, so blown-out areas stay white.
+__attribute__((always_inline))
+inline float4 readCorrected(
+    read_only image2d_t img,
+    const global float * camera_white,
+    const global float * T,
+    int x, int y)
+{
+    float4 rgb = readWithoutPurple(img, camera_white, T, x, y);
+    if (T[IS_BRIGHTENED] != 0.0f)
+    {
+        const global float * vignetting = T + LENS + 3 + SCALE_TERMS + 3 + 2 * (SCALE_TERMS + 2);
+        const float distance = length(placeOfGreen(T, x, y) - (float2)(vignetting[0], vignetting[1])) * vignetting[2];
+        rgb.xyz *= max(1.0f / (1.0f + radialChange(vignetting + 3, distance)), 1.0f);
+    }
+    return rgb;
 }
 
 kernel
@@ -475,7 +502,7 @@ void hue_sat_correction_kernel(
     int2 img_dim = get_image_dim(img_out);
     if (i < img_dim.x && j < img_dim.y)
     {
-        float4 rgb = readWithoutPurple(img, camera_white, d_T_Sensor_Preview, i, j + first_row);
+        float4 rgb = readCorrected(img, camera_white, d_T_Sensor_Preview, i, j + first_row);
         rgb = toProPhoto(T_RGB_cam, camera_white, rgb);
 
         //hue sat correction
@@ -514,7 +541,7 @@ void hue_sat_map_lt_kernel(
     int2 img_dim = get_image_dim(img_out);
     if (i < img_dim.x && j < img_dim.y)
     {
-        float4 rgb = readWithoutPurple(img, camera_white, d_T_Sensor_Preview, i, j + first_row);
+        float4 rgb = readCorrected(img, camera_white, d_T_Sensor_Preview, i, j + first_row);
 
         rgb = toProPhoto(T_RGB_cam, camera_white, rgb);
 
@@ -552,7 +579,7 @@ void hue_sat_map_kernel(
     int2 img_dim = get_image_dim(img_out);
     if (i < img_dim.x && j < img_dim.y)
     {
-        float4 rgb = readWithoutPurple(img, camera_white, d_T_Sensor_Preview, i, j + first_row);
+        float4 rgb = readCorrected(img, camera_white, d_T_Sensor_Preview, i, j + first_row);
         rgb = toProPhoto(T_RGB_cam, camera_white, rgb);
     
         //hue sat correction
@@ -589,7 +616,7 @@ void rgb_exposure_ramp_kernel(
     int2 img_dim = get_image_dim(img_out);
     if (i < img_dim.x && j < img_dim.y)
     {
-        float4 rgb = readWithoutPurple(img, camera_white, d_T_Sensor_Preview, i, j + first_row);
+        float4 rgb = readCorrected(img, camera_white, d_T_Sensor_Preview, i, j + first_row);
 
         rgb = toProPhoto(T_RGB_cam, camera_white, rgb);
 
