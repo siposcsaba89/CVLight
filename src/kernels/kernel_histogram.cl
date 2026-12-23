@@ -195,9 +195,9 @@ void histogram_image_rgba_unorm8(image2d_t img, int num_pixels_per_workitem, glo
                 (int2)(idx, y));
     
             uchar   indx_x, indx_y, indx_z;
-            indx_x = convert_uchar_sat(clr.x * 255.0f);
-            indx_y = convert_uchar_sat(clr.y * 255.0f);
-            indx_z = convert_uchar_sat(clr.z * 255.0f);
+            indx_x = convert_uchar_sat_rte(clr.x * 255.0f);
+            indx_y = convert_uchar_sat_rte(clr.y * 255.0f);
+            indx_z = convert_uchar_sat_rte(clr.z * 255.0f);
             atom_inc(&tmp_histogram[indx_x]);
             atom_inc(&tmp_histogram[256+(uint)indx_y]);
             atom_inc(&tmp_histogram[512+(uint)indx_z]);

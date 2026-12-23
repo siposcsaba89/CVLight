@@ -15,9 +15,9 @@ kernel void img_to_buff_rgb8(
     float4 clr = read_imagef(img,
         img_sampler,
         (float2)(x, y));
-    result[(x + y * w) * 3 + 0] = (unsigned char)(clr.x * element_scale);
-    result[(x + y * w) * 3 + 1] = (unsigned char)(clr.y * element_scale);
-    result[(x + y * w) * 3 + 2] = (unsigned char)(clr.z * element_scale);
+    result[(x + y * w) * 3 + 0] = convert_uchar_sat_rte(clr.x * element_scale);
+    result[(x + y * w) * 3 + 1] = convert_uchar_sat_rte(clr.y * element_scale);
+    result[(x + y * w) * 3 + 2] = convert_uchar_sat_rte(clr.z * element_scale);
 }
 
 kernel void img_to_buff_rgba8(
@@ -33,9 +33,9 @@ kernel void img_to_buff_rgba8(
     const sampler_t img_sampler = CLK_NORMALIZED_COORDS_FALSE | CLK_ADDRESS_CLAMP_TO_EDGE | CLK_FILTER_NEAREST;
 
     float4 clr = read_imagef(img, img_sampler, (int2)(x, y));
-    result[(x + y * w) * 4 + 0] = (unsigned char)(clr.x * element_scale);
-    result[(x + y * w) * 4 + 1] = (unsigned char)(clr.y * element_scale);
-    result[(x + y * w) * 4 + 2] = (unsigned char)(clr.z * element_scale);
+    result[(x + y * w) * 4 + 0] = convert_uchar_sat_rte(clr.x * element_scale);
+    result[(x + y * w) * 4 + 1] = convert_uchar_sat_rte(clr.y * element_scale);
+    result[(x + y * w) * 4 + 2] = convert_uchar_sat_rte(clr.z * element_scale);
     result[(x + y * w) * 4 + 3] = 255;
 }
 
