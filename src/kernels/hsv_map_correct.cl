@@ -177,9 +177,11 @@ inline float exposureRamp(float x, const float white, const float black, const f
 inline float2 convertToPreview(const global float * d_T_Sensor_Preview,
     int x, int y)
 {
+    const float centre_x = x + 0.5f;
+    const float centre_y = y + 0.5f;
     float2 ret;
-    ret.x = d_T_Sensor_Preview[0] * x + d_T_Sensor_Preview[1] * y + d_T_Sensor_Preview[2] + 0.5f;
-    ret.y = d_T_Sensor_Preview[3] * x + d_T_Sensor_Preview[4] * y + d_T_Sensor_Preview[5] + 0.5f;
+    ret.x = d_T_Sensor_Preview[0] * centre_x + d_T_Sensor_Preview[1] * centre_y + d_T_Sensor_Preview[2];
+    ret.y = d_T_Sensor_Preview[3] * centre_x + d_T_Sensor_Preview[4] * centre_y + d_T_Sensor_Preview[5];
     return ret;
 }
 
