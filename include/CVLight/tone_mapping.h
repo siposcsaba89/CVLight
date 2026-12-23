@@ -21,6 +21,7 @@ namespace cvl
             const napalm::Img * d_user_curve,
             //final rgb params
             napalm::Buffer * d_Final_RGB,
+            bool keeps_hue = false, /// of colours that are too bright for the screen, instead of clipping each channel
             int32_t device_queue_id = 0);
 
         /// render with a CameraLook; the user curve is applied to the display values
@@ -32,6 +33,7 @@ namespace cvl
             napalm::Buffer * d_look_stage,
             const napalm::Img * d_user_curve,
             napalm::Buffer * d_Final_RGB,
+            bool keeps_hue = false, /// of colours that are too bright for the screen, instead of clipping each channel
             int32_t device_queue_id = 0);
 
     private:

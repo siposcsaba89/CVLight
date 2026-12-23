@@ -143,6 +143,15 @@ public:
             values.colour_limits[level]);
     }
 
+    void setLargest(float brightest)
+    {
+        largest = 1.25f * std::sqrt(brightest + noise.brightness_offset);
+        const auto & grain = values.grain;
+        images->settings = buffer({values.brightness, values.colour, values.sharpening, values.sharpening_halo, values.sharpening_mask,
+            values.sharpening_floor, largest, 1.0f / values.brightness_strength, grain[0], grain[1] - grain[0], grain[2] - grain[1],
+            grain[3] - grain[2], grain[4] - grain[3]});
+    }
+
     napalm::Context & ctx;
     napalm::gen::detail steps;
     napalm::gen::detail_dct blocks;
@@ -152,6 +161,8 @@ public:
     DetailNoise noise;
     DetailValues values;
     float largest = 1.0f;
+    Highlights * highlights = nullptr;
+    Highlights::Photo clipped_photo;
 };
 
 Detail::Detail(napalm::Context & ctx) : m_private(std::make_unique<Private>(ctx)) {}
@@ -232,12 +243,15 @@ void Detail::start(Region photo_size, int32_t tile_size, const DetailNoise & noi
     }
     p.images->blocks = p.buffer(tables);
 
-    const float brightest = (noise.multipliers[0] + 2.0f * noise.multipliers[1] + noise.multipliers[2]) / 4.0f;
-    p.largest = 1.25f * std::sqrt(brightest + noise.brightness_offset);
-    const auto & grain = values.grain;
-    p.images->settings = p.buffer({values.brightness, values.colour, values.sharpening, values.sharpening_halo, values.sharpening_mask,
-        values.sharpening_floor, p.largest, 1.0f / values.brightness_strength, grain[0], grain[1] - grain[0], grain[2] - grain[1],
-        grain[3] - grain[2], grain[4] - grain[3]});
+    p.highlights = nullptr;
+    p.setLargest((noise.multipliers[0] + 2.0f * noise.multipliers[1] + noise.multipliers[2]) / 4.0f);
+}
+
+void Detail::repairHighlights(Highlights & highlights, const Highlights::Photo & photo)
+{
+    m_private->highlights = &highlights;
+    m_private->clipped_photo = photo;
+    m_private->setLargest(photo.brightest * std::ranges::max(m_private->noise.multipliers));
 }
 
 int32_t Detail::tileCount() const
@@ -245,7 +259,7 @@ int32_t Detail::tileCount() const
     return m_private->photo.getBlocks(m_private->tile).area();
 }
 
-void Detail::processTile(int32_t tile, const napalm::Img & linear, float black, const color::MosaicInfo & mosaic, RGBLinearize & demosaic,
+void Detail::processTile(int32_t tile, const napalm::Img & linear, float black, float white, const color::MosaicInfo & mosaic, RGBLinearize & demosaic,
     napalm::Img & output)
 {
     Private & p = *m_private;
@@ -255,11 +269,16 @@ void Detail::processTile(int32_t tile, const napalm::Img & linear, float black, 
     const Region size(std::min(p.tile.x, p.photo.x - first.x), std::min(p.tile.y, p.photo.y - first.y));
     const Region full = images.mosaic->img_size;
 
-    p.run("detail_repair", full, linear, *images.mosaic, black, first.x - MARGIN, first.y - MARGIN, p.photo.x, p.photo.y, p.noise.scale,
-        p.noise.offset, p.values.hot_pixel_limit);
+    if (p.highlights)
+        p.highlights->repair(p.clipped_photo, *images.mosaic, Region(first.x - MARGIN, first.y - MARGIN),
+            {p.noise.scale, p.noise.offset, p.values.hot_pixel_limit});
+    else
+        p.run("detail_repair", full, linear, *images.mosaic, black, white, first.x - MARGIN, first.y - MARGIN, p.photo.x, p.photo.y,
+            p.noise.scale, p.noise.offset, p.values.hot_pixel_limit);
     const float strongest = std::ranges::max(p.noise.multipliers);
-    DemosaicSettings settings{.lowest = NOTHING, .highest = -NOTHING};
-    std::ranges::transform(p.noise.multipliers, settings.multipliers.begin(), [&](float value) { return value / strongest; });
+    const float brightest = p.highlights ? p.clipped_photo.brightest : 1.0f;
+    DemosaicSettings settings{.brightest = -NOTHING, .lowest = NOTHING, .highest = -NOTHING};
+    std::ranges::transform(p.noise.multipliers, settings.multipliers.begin(), [&](float value) { return value / (strongest * brightest); });
     demosaic.demosaic(images.mosaic.get(), images.colours.get(), mosaic, settings);
 
     p.blur(*images.colours, *images.smooth[0], *images.smooth[1], MEAN, MEAN_RADIUS, 1);
@@ -305,7 +324,9 @@ void Detail::finish(napalm::Img & output)
         }
         p.run("detail_colour_change", input->img_size, *images.small_colours, *input, *images.small_kept, *images.small_change);
     }
-    p.run("detail_finish", output.img_size, output, output, *images.small_change, *images.noise, p.largest, p.values.colour);
+    const std::array<float, 3> scale = p.highlights ? p.clipped_photo.scales() : std::array{1.0f, 1.0f, 1.0f};
+    p.run("detail_finish", output.img_size, output, output, *images.small_change, *images.noise, p.largest, p.values.colour,
+        scale[0], scale[1], scale[2]);
 }
 
 void Detail::releaseMemory()

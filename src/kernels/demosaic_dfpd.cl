@@ -189,7 +189,7 @@ inline void loadDataFromBuffer(local ushort * bayer, global const uint16_t * bay
 }
 
 inline void loadDataFromImage(local ushort * bayer, read_only image2d_t bayer_in,
-    const int w, const int h, const int pattern, const float black, const float3 multipliers)
+    const int w, const int h, const int pattern, const float black, const float white, const float brightest, const float3 multipliers)
 {
     const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
         CLK_ADDRESS_CLAMP_TO_EDGE |
@@ -204,7 +204,7 @@ inline void loadDataFromImage(local ushort * bayer, read_only image2d_t bayer_in
     {
         const int gx = dfpdMirror(org_x + idx % DFPD_S_W, w);
         const int gy = dfpdMirror(org_y + idx / DFPD_S_W, h);
-        const float value = (read_imagef(bayer_in, samplerA, (int2)(gx, gy)).x - black) / (1.0f - black);
+        const float value = (min(read_imagef(bayer_in, samplerA, (int2)(gx, gy)).x, brightest) - black) / (white - black);
         const float multiplier = isRed(gy, gx, pattern) ? multipliers.x : isBlue(gy, gx, pattern) ? multipliers.z : multipliers.y;
         bayer[idx] = convert_ushort_sat_rte(value * multiplier * LOCAL_RANGE + LOCAL_BLACK);
     }
@@ -373,6 +373,8 @@ void dfpd_demosaic_image_image_avalue_kernel(
     int w,
     int h,
     float black,
+    float white,
+    float brightest,
     float red,
     float green,
     float blue,
@@ -397,7 +399,7 @@ void dfpd_demosaic_image_image_avalue_kernel(
     // Every local entry read by the stages is written by a previous stage (see the
     // halo derivation above), so no zero initialisation is necessary.
     const float3 multipliers = (float3)(red, green, blue);
-    loadDataFromImage(bayer, bayer_in, w, h, bayer_pattern, black, multipliers);
+    loadDataFromImage(bayer, bayer_in, w, h, bayer_pattern, black, white, brightest, multipliers);
 
     demosaic_dfpd(bayer, bayer_pattern,
         R, B, G_v, G_h,

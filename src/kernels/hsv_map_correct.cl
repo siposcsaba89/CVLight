@@ -174,6 +174,14 @@ inline float exposureRamp(float x, const float white, const float black, const f
 }
 
 
+// The first white is for reading the photo, the second one for the finished colour. It is darker when the picture is
+// brightened.
+#define FINAL_WHITE 4
+// Then the distance in pixels at which bright areas next to purple light are searched, or 0, and green of white at
+// exposure 0.
+#define PURPLE_STEP 8
+#define UNCHANGED_GREEN 9
+
 inline float2 convertToPreview(const global float * d_T_Sensor_Preview,
     int x, int y)
 {
@@ -185,8 +193,27 @@ inline float2 convertToPreview(const global float * d_T_Sensor_Preview,
     return ret;
 }
 
+// What the picture shows as white, then 1 to keep the hue of brighter colours or 0 to clip each channel by itself. With
+// the hue, a colour above white loses saturation instead of brightness, and slowly enough that no edge becomes visible.
+#define FADE_TO_WHITE 4.0f
+__attribute__((always_inline))
 inline float4 clipToWhite(const global float * camera_white, float4 rgb)
 {
+    if (camera_white[3] != 0.0f)
+    {
+        const float3 white = vload3(0, camera_white);
+        const float3 colour = rgb.xyz / white;
+        const float highest = max(colour.x, max(colour.y, colour.z));
+        if (highest <= 1.0f)
+            return rgb;
+        const float3 weights = (float3)(0.25f, 0.5f, 0.25f);
+        const float brightness = dot(colour, weights);
+        const float darker = brightness / highest;
+        const float as_bright = brightness >= 1.0f ? 1.0f : (brightness - darker) / (1.0f - darker);
+        const float neutral = min(as_bright, 1.0f - exp(FADE_TO_WHITE * (1.0f - highest)));
+        rgb.xyz = mix(colour / highest, (float3)(1.0f), neutral) * white;
+        return rgb;
+    }
     rgb.x = min(rgb.x, camera_white[0]);
     rgb.y = min(rgb.y, camera_white[1]);
     rgb.z = min(rgb.z, camera_white[2]);
@@ -338,6 +365,61 @@ inline float4 readPhoto(
     return read_imagef(img, samplerA, centre);
 }
 
+// Lenses put purple light next to very bright areas. It is taken away where the same purple is not found on the other side,
+// a few pixels further from the bright area.
+__attribute__((always_inline))
+inline float4 readWithoutPurple(
+    read_only image2d_t img,
+    const global float * camera_white,
+    const global float * T,
+    int x, int y)
+{
+    const float4 rgb = readPhoto(img, camera_white, T, x, y);
+    const float step = camera_white[PURPLE_STEP];
+    if (step == 0.0f)
+        return rgb;
+    const float3 white = vload3(0, camera_white);
+    const float3 colour = rgb.xyz / white;
+    const float purple = min(colour.x, colour.z) - colour.y;
+    if (purple <= 0.02f * colour.y)
+        return rgb;
+
+    const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
+        CLK_ADDRESS_CLAMP_TO_EDGE |
+        CLK_FILTER_LINEAR;
+    float2 centre = convertToPreview(T, x, y);
+    if (T[PLACE_SIZE] != 0.0f)
+    {
+        const global float * distortion = T + PLACE_SIZE + 1;
+        const float2 from_middle = centre - (float2)(distortion[0], distortion[1]);
+        centre += from_middle * radialChange(distortion + 3, length(from_middle) * distortion[2]);
+    }
+    float share = 0.0f;
+    float2 to_bright = 0.0f;
+    for (int i = 0; i < 8; ++i)
+    {
+        const float2 direction = (float2)(cospi(0.25f * i), sinpi(0.25f * i));
+        for (int ring = 1; ring <= 3; ++ring)
+        {
+            const float green = read_imagef(img, samplerA, centre + direction * (step * ring)).y / camera_white[UNCHANGED_GREEN];
+            const float bright = smoothstep(0.7f, 1.0f, green) * (ring == 3 ? 0.6f : 1.0f);
+            share = max(share, bright);
+            to_bright += bright * direction;
+        }
+    }
+    if (share == 0.0f)
+        return rgb;
+    const float2 away = to_bright / max(length(to_bright), 1e-3f) * (-4.0f * step);
+    const float3 behind = clipToWhite(camera_white, read_imagef(img, samplerA, centre + away)).xyz / white;
+    const float usual = max(min(behind.x, behind.z) - behind.y, 0.0f) / max(behind.y, 1e-3f) *
+        smoothstep(0.1f, 0.5f, behind.y / max(colour.y, 1e-3f));
+    share *= smoothstep(0.02f, 0.15f, purple / max(colour.y, 1e-3f) - usual);
+    const float grey = colour.y + 0.35f * max(purple - usual * colour.y, 0.0f);
+    const float highest = grey + usual * colour.y;
+    const float3 repaired = (float3)(min(colour.x, highest), grey, min(colour.z, highest));
+    return (float4)(mix(colour, repaired, share) * white, rgb.w);
+}
+
 kernel
 void half_size_kernel(
     read_only image2d_t img,
@@ -358,9 +440,10 @@ void half_size_kernel(
 }
 
 // The matrix contains the white balance, so a channel is blown out above its value for white, not above 1.
+__attribute__((always_inline))
 inline float4 toProPhoto(const global float * T_RGB_cam, const global float * camera_white, float4 rgb)
 {
-    rgb = clipToWhite(camera_white, rgb);
+    rgb = clipToWhite(camera_white + FINAL_WHITE, rgb);
     return (float4)(
         clamp((T_RGB_cam[0] * rgb.x + T_RGB_cam[1] * rgb.y + T_RGB_cam[2] * rgb.z), 0.0f, 1.0f),
         clamp((T_RGB_cam[3] * rgb.x + T_RGB_cam[4] * rgb.y + T_RGB_cam[5] * rgb.z), 0.0f, 1.0f),
@@ -392,7 +475,7 @@ void hue_sat_correction_kernel(
     int2 img_dim = get_image_dim(img_out);
     if (i < img_dim.x && j < img_dim.y)
     {
-        float4 rgb = readPhoto(img, camera_white, d_T_Sensor_Preview, i, j + first_row);
+        float4 rgb = readWithoutPurple(img, camera_white, d_T_Sensor_Preview, i, j + first_row);
         rgb = toProPhoto(T_RGB_cam, camera_white, rgb);
 
         //hue sat correction
@@ -431,7 +514,7 @@ void hue_sat_map_lt_kernel(
     int2 img_dim = get_image_dim(img_out);
     if (i < img_dim.x && j < img_dim.y)
     {
-        float4 rgb = readPhoto(img, camera_white, d_T_Sensor_Preview, i, j + first_row);
+        float4 rgb = readWithoutPurple(img, camera_white, d_T_Sensor_Preview, i, j + first_row);
 
         rgb = toProPhoto(T_RGB_cam, camera_white, rgb);
 
@@ -469,7 +552,7 @@ void hue_sat_map_kernel(
     int2 img_dim = get_image_dim(img_out);
     if (i < img_dim.x && j < img_dim.y)
     {
-        float4 rgb = readPhoto(img, camera_white, d_T_Sensor_Preview, i, j + first_row);
+        float4 rgb = readWithoutPurple(img, camera_white, d_T_Sensor_Preview, i, j + first_row);
         rgb = toProPhoto(T_RGB_cam, camera_white, rgb);
     
         //hue sat correction
@@ -506,7 +589,7 @@ void rgb_exposure_ramp_kernel(
     int2 img_dim = get_image_dim(img_out);
     if (i < img_dim.x && j < img_dim.y)
     {
-        float4 rgb = readPhoto(img, camera_white, d_T_Sensor_Preview, i, j + first_row);
+        float4 rgb = readWithoutPurple(img, camera_white, d_T_Sensor_Preview, i, j + first_row);
 
         rgb = toProPhoto(T_RGB_cam, camera_white, rgb);
 

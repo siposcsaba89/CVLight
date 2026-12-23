@@ -5,6 +5,7 @@
 #include <memory>
 #include <napalm/napalm.h>
 #include <color/sensor.h>
+#include "CVLight/highlights.h"
 #include "CVLight/rgb_linearize.h"
 
 namespace cvl
@@ -62,9 +63,11 @@ namespace cvl
 
         /// Reserves the memory for tiles of this size, a multiple of 32, and for a photo of this size.
         void start(napalm::ImgRegion photo_size, int32_t tile_size, const DetailNoise & noise, const DetailValues & values);
+        /// Before the first tile. The finished colours are then multiplied by its scales(). It must stay until finish().
+        void repairHighlights(Highlights & highlights, const Highlights::Photo & photo);
         int32_t tileCount() const;
         /// The output has 16 bits and four channels. Until finish() it holds other values than colours.
-        void processTile(int32_t tile, const napalm::Img & linear, float black, const color::MosaicInfo & mosaic,
+        void processTile(int32_t tile, const napalm::Img & linear, float black, float white, const color::MosaicInfo & mosaic,
             RGBLinearize & demosaic, napalm::Img & output);
         void finish(napalm::Img & output);
         void releaseMemory();

@@ -38,19 +38,39 @@ inline float sampleTable(read_only image1d_t table, float x)
     return read_imagef(table, linear_sampler, x * (get_image_width(table) - 1.0f) + 0.5f).x;
 }
 
+// To the colours of the screen. A colour above white loses saturation instead of changing its hue, like clipToWhite() in
+// hsv_map_correct.cl, or each channel is clipped by itself.
+#define FADE_TO_WHITE 4.0f
+__attribute__((always_inline))
+inline float3 toScreenColour(float3 rgb, global const float * T_Final_RGB, int keeps_hue)
+{
+    float3 colour = (float3)(
+        T_Final_RGB[0] * rgb.x + T_Final_RGB[1] * rgb.y + T_Final_RGB[2] * rgb.z,
+        T_Final_RGB[3] * rgb.x + T_Final_RGB[4] * rgb.y + T_Final_RGB[5] * rgb.z,
+        T_Final_RGB[6] * rgb.x + T_Final_RGB[7] * rgb.y + T_Final_RGB[8] * rgb.z);
+    const float highest = max(colour.x, max(colour.y, colour.z));
+    if (keeps_hue && highest > 1.0f)
+    {
+        colour = max(colour, 0.0f);
+        const float brightness = dot(colour, (float3)(0.2126f, 0.7152f, 0.0722f));
+        const float darker = brightness / highest;
+        const float as_bright = brightness >= 1.0f ? 1.0f : (brightness - darker) / (1.0f - darker);
+        const float neutral = min(as_bright, 1.0f - exp(FADE_TO_WHITE * (1.0f - highest)));
+        colour = mix(colour / highest, (float3)(1.0f), neutral);
+    }
+    return clamp(colour, 0.0f, 1.0f);
+}
+
 // a real function call with a buffer needs variable pointers in Vulkan
 __attribute__((always_inline))
 inline float4 standardTone(float4 rgb, float exposure, read_only image1d_t tone_curve,
-    global const float * T_Final_RGB)
+    global const float * T_Final_RGB, int keeps_hue)
 {
     rgb.x = sampleTable(tone_curve, exposureTone(rgb.x, exposure));
     rgb.y = sampleTable(tone_curve, exposureTone(rgb.y, exposure));
     rgb.z = sampleTable(tone_curve, exposureTone(rgb.z, exposure));
-    return (float4)(
-        GammaCompress_sRGB(clamp(T_Final_RGB[0] * rgb.x + T_Final_RGB[1] * rgb.y + T_Final_RGB[2] * rgb.z, 0.0f, 1.0f)),
-        GammaCompress_sRGB(clamp(T_Final_RGB[3] * rgb.x + T_Final_RGB[4] * rgb.y + T_Final_RGB[5] * rgb.z, 0.0f, 1.0f)),
-        GammaCompress_sRGB(clamp(T_Final_RGB[6] * rgb.x + T_Final_RGB[7] * rgb.y + T_Final_RGB[8] * rgb.z, 0.0f, 1.0f)),
-        1.0f);
+    const float3 colour = toScreenColour(rgb.xyz, T_Final_RGB, keeps_hue);
+    return (float4)(GammaCompress_sRGB(colour.x), GammaCompress_sRGB(colour.y), GammaCompress_sRGB(colour.z), 1.0f);
 }
 
 kernel
@@ -59,13 +79,14 @@ void tone_mapping_kernel_sRGB(
     write_only image2d_t img_out,
     float exposure,
     read_only image1d_t tone_curve,
-    global const float * T_Final_RGB
+    global const float * T_Final_RGB,
+    int keeps_hue
     )
 {
     const int2 position = (int2)(get_global_id(0), get_global_id(1));
     const int2 size = get_image_dim(img_out);
     if (position.x < size.x && position.y < size.y)
-        write_imagef(img_out, position, standardTone(read_imagef(img, position), exposure, tone_curve, T_Final_RGB));
+        write_imagef(img_out, position, standardTone(read_imagef(img, position), exposure, tone_curve, T_Final_RGB, keeps_hue));
 }
 
 kernel
@@ -75,14 +96,15 @@ void tone_mapping_user_curve_kernel_sRGB(
     float exposure,
     read_only image1d_t tone_curve,
     read_only image1d_t user_curve,
-    global const float * T_Final_RGB
+    global const float * T_Final_RGB,
+    int keeps_hue
     )
 {
     const int2 position = (int2)(get_global_id(0), get_global_id(1));
     const int2 size = get_image_dim(img_out);
     if (position.x < size.x && position.y < size.y)
     {
-        const float4 rgb = standardTone(read_imagef(img, position), exposure, tone_curve, T_Final_RGB);
+        const float4 rgb = standardTone(read_imagef(img, position), exposure, tone_curve, T_Final_RGB, keeps_hue);
         write_imagef(img_out, position, (float4)(
             sampleTable(user_curve, rgb.x),
             sampleTable(user_curve, rgb.y),
@@ -102,7 +124,8 @@ void camera_look_kernel_sRGB(
     read_only image1d_t look_curve,
     global const float * stage,
     read_only image1d_t user_curve,
-    global const float * T_Final_RGB
+    global const float * T_Final_RGB,
+    int keeps_hue
     )
 {
     int i = get_global_id(0);
@@ -113,12 +136,10 @@ void camera_look_kernel_sRGB(
     {
         // positive exposure was applied by the exposure ramp
         const float4 rgb = read_imagef(img, (int2)(i, j)) * pow(2.0f, min(exposure, 0.0f));
-        const float r = sampleTable(look_curve, sqrt(clamp(
-            T_Final_RGB[0] * rgb.x + T_Final_RGB[1] * rgb.y + T_Final_RGB[2] * rgb.z, 0.0f, 1.0f)));
-        const float g = sampleTable(look_curve, sqrt(clamp(
-            T_Final_RGB[3] * rgb.x + T_Final_RGB[4] * rgb.y + T_Final_RGB[5] * rgb.z, 0.0f, 1.0f)));
-        const float b = sampleTable(look_curve, sqrt(clamp(
-            T_Final_RGB[6] * rgb.x + T_Final_RGB[7] * rgb.y + T_Final_RGB[8] * rgb.z, 0.0f, 1.0f)));
+        const float3 colour = toScreenColour(rgb.xyz, T_Final_RGB, keeps_hue);
+        const float r = sampleTable(look_curve, sqrt(colour.x));
+        const float g = sampleTable(look_curve, sqrt(colour.y));
+        const float b = sampleTable(look_curve, sqrt(colour.z));
 
         const float luma = stage[0] * r + stage[1] * g + stage[2] * b;
         global const float * knots = stage + 7;

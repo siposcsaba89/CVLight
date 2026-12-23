@@ -104,6 +104,8 @@ namespace cvl
             w,
             h,
             settings.black,
+            settings.white,
+            settings.brightest,
             settings.multipliers[0],
             settings.multipliers[1],
             settings.multipliers[2],

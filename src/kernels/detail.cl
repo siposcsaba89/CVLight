@@ -41,7 +41,7 @@ INLINE float variance(global const float * noise, float4 local_mean, int channel
 }
 
 /// Limits single pixels to the range of the neighbours of the same colour, widened by the noise.
-kernel void detail_repair(read_only image2d_t linear_photo, write_only image2d_t output, float black, int first_x, int first_y,
+kernel void detail_repair(read_only image2d_t linear_photo, write_only image2d_t output, float black, float white, int first_x, int first_y,
     int width, int height, float noise_scale, float noise_offset, float limit)
 {
     const int2 place = (int2)(get_global_id(0), get_global_id(1));
@@ -51,7 +51,7 @@ kernel void detail_repair(read_only image2d_t linear_photo, write_only image2d_t
     {
         for (int column = -2; column <= 2; column += 2)
         {
-            const float value = at(linear_photo, (int2)(mirror(x + column, width), mirror(y + row, height))).x;
+            const float value = min(at(linear_photo, (int2)(mirror(x + column, width), mirror(y + row, height))).x, white);
             if (row == 0 && column == 0)
                 own = value;
             else
@@ -61,7 +61,7 @@ kernel void detail_repair(read_only image2d_t linear_photo, write_only image2d_t
             }
         }
     }
-    const float scale = 1.0f / (1.0f - black);
+    const float scale = 1.0f / (white - black);
     own = (own - black) * scale;
     low = (low - black) * scale;
     high = (high - black) * scale;
@@ -305,9 +305,9 @@ kernel void detail_store(read_only image2d_t colours, read_only image2d_t clampe
         (float4)(finished / largest, root / largest, difference / (4.0f * largest) + 0.5f));
 }
 
-/// Turns the stored values into camera colours, in place.
+/// Turns the stored values into camera colours times red, green and blue, in place.
 kernel void detail_finish(read_only image2d_t input, write_only image2d_t output, read_only image2d_t change, global const float * noise,
-    float largest, float colour_opacity)
+    float largest, float colour_opacity, float red, float green, float blue)
 {
     const int2 place = (int2)(get_global_id(0), get_global_id(1));
     const float4 stored = at(input, place);
@@ -325,7 +325,7 @@ kernel void detail_finish(read_only image2d_t input, write_only image2d_t output
         difference += colour_opacity * mix(upper, lower, part.y);
     }
     difference *= 2.0f * sqrt(max(root * root, 0.25f * noise[3]));
-    const float green = finished * finished - noise[3] - 0.25f * (difference.x + difference.y);
-    const float3 colour = (float3)(green + difference.x, green, green + difference.y) / vload3(0, noise);
+    const float own_green = finished * finished - noise[3] - 0.25f * (difference.x + difference.y);
+    const float3 colour = (float3)(own_green + difference.x, own_green, own_green + difference.y) / vload3(0, noise) * (float3)(red, green, blue);
     write_imagef(output, place, (float4)(clamp(colour, 0.0f, 1.0f), 1.0f));
 }

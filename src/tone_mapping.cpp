@@ -32,6 +32,7 @@ namespace cvl
         const napalm::Img * d_user_curve,
         //final rgb params
         napalm::Buffer * d_Final_RGB,
+        bool keeps_hue,
         int32_t device_queue_id)
     {
         int32_t w = sRGB_out->img_size.x;
@@ -50,7 +51,8 @@ namespace cvl
                 tone_exposure,
                 d_tone_mapping_table,
                 d_user_curve,
-                d_Final_RGB);
+                d_Final_RGB,
+                int32_t(keeps_hue));
         }
         else
         {
@@ -62,7 +64,8 @@ namespace cvl
                 sRGB_out,
                 tone_exposure,
                 d_tone_mapping_table,
-                d_Final_RGB);
+                d_Final_RGB,
+                int32_t(keeps_hue));
         }
     }
 
@@ -74,6 +77,7 @@ namespace cvl
         napalm::Buffer * d_look_stage,
         const napalm::Img * d_user_curve,
         napalm::Buffer * d_Final_RGB,
+        bool keeps_hue,
         int32_t device_queue_id)
     {
         const int loc_size = 16;
@@ -87,6 +91,7 @@ namespace cvl
             d_look_curve,
             d_look_stage,
             d_user_curve,
-            d_Final_RGB);
+            d_Final_RGB,
+            int32_t(keeps_hue));
     }
 }
