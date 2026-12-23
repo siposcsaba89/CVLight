@@ -6,7 +6,6 @@
 #include <napalm/napalm.h>
 #include <color/sensor.h>
 
-// DATA_COLLECTION_ENABLED is set by CMake (option CVLIGHT_DATA_COLLECTION), never here
 
 namespace cvl
 {
@@ -51,11 +50,5 @@ namespace cvl
     private:
         class Private;
         std::unique_ptr<Private> m_private;
-        napalm::Context & m_ctx;
-    public:
-        /// Output name prefix used by the DATA_COLLECTION_ENABLED build of rgb_linearize.cpp.
-        /// Always declared so the class layout does not depend on the macro
-        /// (otherwise TUs compiled with different defines would disagree: ODR violation).
-        std::string m_next_data_name;
     };
 }

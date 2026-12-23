@@ -73,14 +73,6 @@ if (BUILD_SHARED_LIBS AND WIN32)
     set_target_properties(${PROJECT_NAME} PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
 endif()
 
-# Optional data collection support (rgb_linearize.h changes the class layout when it is defined).
-# PUBLIC so the library and every consumer (e.g. mosaic_train_data_gen) always agree.
-option(CVLIGHT_DATA_COLLECTION "Define DATA_COLLECTION_ENABLED for CVLight and its consumers" OFF)
-if (CVLIGHT_DATA_COLLECTION)
-    find_package(OpenCV REQUIRED)
-    target_compile_definitions(${PROJECT_NAME} PUBLIC DATA_COLLECTION_ENABLED)
-    target_link_libraries(${PROJECT_NAME} PRIVATE ${OpenCV_LIBRARIES})
-endif()
 set_target_properties(${PROJECT_NAME} PROPERTIES DEBUG_POSTFIX _d)
 set_target_properties(${PROJECT_NAME} PROPERTIES RELWITHDEBINFO_POSTFIX _rd)
 set_target_properties(${PROJECT_NAME} PROPERTIES FOLDER libs)
