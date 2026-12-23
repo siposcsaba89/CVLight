@@ -1,23 +1,9 @@
 #pragma once
 #include <napalm/napalm.h>
-#include <string>
 #include <color/sensor.h>
 
 namespace cvl
 {
-
-struct ExifInfo
-{
-    std::string camera_name;
-    std::string lens_name;
-};
-
-class HostImage
-{
-public:
-private:
-};
-
 
 napalm::DataType toNapalm(color::SampleType type);
 
