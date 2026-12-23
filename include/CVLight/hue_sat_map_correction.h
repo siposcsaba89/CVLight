@@ -17,6 +17,7 @@ namespace cvl
             const napalm::Img * cam_linear_RGB, /// raw camera RGB
             napalm::Img * hsv_corrected_linear_RGB, /// hsv corrected linear RGB
             napalm::Buffer * d_RGB_cam, /// cam rgb to adbobe pro RGB matrix
+            napalm::Buffer * d_camera_white, /// cam rgb of white, brighter values are clipped to it
             napalm::Buffer * d_T_Sensor_Preview,
             const napalm::Img * d_hue_sat_map_corr,
             float white,

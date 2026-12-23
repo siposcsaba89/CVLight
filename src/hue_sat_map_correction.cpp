@@ -27,6 +27,7 @@ namespace cvl
         const napalm::Img * cam_linear_RGB, /// raw camera RGB
         napalm::Img * hsv_corrected_linear_RGB, /// hsv corrected linear RGB
         napalm::Buffer * d_RGB_cam, /// cam rgb to adbobe pro RGB matrix
+        napalm::Buffer * d_camera_white, /// cam rgb of white, brighter values are clipped to it
         napalm::Buffer * d_T_Sensor_Preview, /// convert from preview coords to sensor coords
         const napalm::Img * d_hue_sat_map_corr,
         float white,
@@ -50,6 +51,7 @@ namespace cvl
                 cam_linear_RGB,
                 hsv_corrected_linear_RGB,
                 d_RGB_cam,
+                d_camera_white,
                 d_T_Sensor_Preview,
                 first_row,
                 d_hue_sat_map_corr,
@@ -67,6 +69,7 @@ namespace cvl
                 cam_linear_RGB,
                 hsv_corrected_linear_RGB,
                 d_RGB_cam,
+                d_camera_white,
                 d_T_Sensor_Preview,
                 first_row,
                 white,
@@ -83,6 +86,7 @@ namespace cvl
                 cam_linear_RGB,
                 hsv_corrected_linear_RGB,
                 d_RGB_cam,
+                d_camera_white,
                 d_T_Sensor_Preview,
                 first_row,
                 d_hue_sat_map_corr,
@@ -99,6 +103,7 @@ namespace cvl
                 cam_linear_RGB,
                 hsv_corrected_linear_RGB,
                 d_RGB_cam,
+                d_camera_white,
                 d_T_Sensor_Preview,
                 first_row,
                 white,

@@ -183,12 +183,26 @@ inline float2 convertToPreview(const global float * d_T_Sensor_Preview,
     return ret;
 }
 
+// The matrix contains the white balance, so a channel is blown out above its value for white, not above 1.
+inline float4 toProPhoto(const global float * T_RGB_cam, const global float * camera_white, float4 rgb)
+{
+    rgb.x = min(rgb.x, camera_white[0]);
+    rgb.y = min(rgb.y, camera_white[1]);
+    rgb.z = min(rgb.z, camera_white[2]);
+    return (float4)(
+        clamp((T_RGB_cam[0] * rgb.x + T_RGB_cam[1] * rgb.y + T_RGB_cam[2] * rgb.z), 0.0f, 1.0f),
+        clamp((T_RGB_cam[3] * rgb.x + T_RGB_cam[4] * rgb.y + T_RGB_cam[5] * rgb.z), 0.0f, 1.0f),
+        clamp((T_RGB_cam[6] * rgb.x + T_RGB_cam[7] * rgb.y + T_RGB_cam[8] * rgb.z), 0.0f, 1.0f),
+        1.0f);
+}
+
 kernel
 void hue_sat_correction_kernel(
     read_only image2d_t img,
     write_only image2d_t img_out,
     //camera linear rgb to adobe pro rgb matrix
     global const float * T_RGB_cam,
+    global const float * camera_white,
     global const float * d_T_Sensor_Preview,
     int first_row, //of the output, img_out holds only a strip of it
     //hue sat map params
@@ -211,11 +225,7 @@ void hue_sat_correction_kernel(
     if (i < img_dim.x && j < img_dim.y)
     {
         float4 rgb = read_imagef(img, samplerA, xy);
-        rgb = (float4)(
-            clamp((T_RGB_cam[0] * rgb.x + T_RGB_cam[1] * rgb.y + T_RGB_cam[2] * rgb.z), 0.0f, 1.0f),
-            clamp((T_RGB_cam[3] * rgb.x + T_RGB_cam[4] * rgb.y + T_RGB_cam[5] * rgb.z), 0.0f, 1.0f),
-            clamp((T_RGB_cam[6] * rgb.x + T_RGB_cam[7] * rgb.y + T_RGB_cam[8] * rgb.z), 0.0f, 1.0f),
-            1.0f);
+        rgb = toProPhoto(T_RGB_cam, camera_white, rgb);
 
         //hue sat correction
         rgb = hue_sat_correction(hue_sat_map, rgb);
@@ -237,6 +247,7 @@ void hue_sat_map_lt_kernel(
     write_only image2d_t img_out,
     //camera linear rgb to adobe pro rgb matrix
     global const float * T_RGB_cam,
+    global const float * camera_white,
     global const float * d_T_Sensor_Preview,
     int first_row, //of the output, img_out holds only a strip of it
     //exposure curve params
@@ -258,11 +269,7 @@ void hue_sat_map_lt_kernel(
     {
         float4 rgb = read_imagef(img, samplerA, xy);
 
-        rgb = (float4)(
-            clamp((T_RGB_cam[0] * rgb.x + T_RGB_cam[1] * rgb.y + T_RGB_cam[2] * rgb.z), 0.0f, 1.0f),
-            clamp((T_RGB_cam[3] * rgb.x + T_RGB_cam[4] * rgb.y + T_RGB_cam[5] * rgb.z), 0.0f, 1.0f),
-            clamp((T_RGB_cam[6] * rgb.x + T_RGB_cam[7] * rgb.y + T_RGB_cam[8] * rgb.z), 0.0f, 1.0f),
-            1.0f);
+        rgb = toProPhoto(T_RGB_cam, camera_white, rgb);
 
         //exposure curv
         rgb.x = exposureRamp(rgb.x, white, black, min_black);
@@ -282,6 +289,7 @@ void hue_sat_map_kernel(
     write_only image2d_t img_out,
     //camera linear rgb to adobe pro rgb matrix
     global const float * T_RGB_cam,
+    global const float * camera_white,
     global const float * d_T_Sensor_Preview,
     int first_row, //of the output, img_out holds only a strip of it
     //hue sat map params
@@ -302,11 +310,7 @@ void hue_sat_map_kernel(
     if (i < img_dim.x && j < img_dim.y)
     {
         float4 rgb = read_imagef(img, samplerA, xy);
-        rgb = (float4)(
-            clamp((T_RGB_cam[0] * rgb.x + T_RGB_cam[1] * rgb.y + T_RGB_cam[2] * rgb.z), 0.0f, 1.0f),
-            clamp((T_RGB_cam[3] * rgb.x + T_RGB_cam[4] * rgb.y + T_RGB_cam[5] * rgb.z), 0.0f, 1.0f),
-            clamp((T_RGB_cam[6] * rgb.x + T_RGB_cam[7] * rgb.y + T_RGB_cam[8] * rgb.z), 0.0f, 1.0f),
-            1.0f);
+        rgb = toProPhoto(T_RGB_cam, camera_white, rgb);
     
         //hue sat correction
         rgb = hue_sat_correction(hue_sat_map, rgb);
@@ -327,6 +331,7 @@ void rgb_exposure_ramp_kernel(
     write_only image2d_t img_out,
     //camera linear rgb to adobe pro rgb matrix
     global const float * T_RGB_cam,
+    global const float * camera_white,
     global const float * d_T_Sensor_Preview,
     int first_row, //of the output, img_out holds only a strip of it
     //exposure curve params
@@ -347,11 +352,7 @@ void rgb_exposure_ramp_kernel(
     {
         float4 rgb = read_imagef(img, samplerA, xy);
 
-        rgb = (float4)(
-            clamp((T_RGB_cam[0] * rgb.x + T_RGB_cam[1] * rgb.y + T_RGB_cam[2] * rgb.z), 0.0f, 1.0f),
-            clamp((T_RGB_cam[3] * rgb.x + T_RGB_cam[4] * rgb.y + T_RGB_cam[5] * rgb.z), 0.0f, 1.0f),
-            clamp((T_RGB_cam[6] * rgb.x + T_RGB_cam[7] * rgb.y + T_RGB_cam[8] * rgb.z), 0.0f, 1.0f),
-            1.0f);
+        rgb = toProPhoto(T_RGB_cam, camera_white, rgb);
 
         //exposure curv
         rgb.x = exposureRamp(rgb.x, white, black, min_black);
