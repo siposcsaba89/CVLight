@@ -115,6 +115,8 @@ void detail_dct(read_only image2d_t input, read_only image2d_t variance, read_on
         0.6427876097f, 0.3420201433f};
     for (int phase = 0; phase < PHASES * PHASES; ++phase)
     {
+        if (!with_pilot && (phase & (1 | PHASES)))
+            continue; // the first pass only makes an estimate, every second block is enough
         const int column = phase % PHASES + id % 5 * PHASES;
         const int row = phase / PHASES + id / 5 * PHASES;
         if (id < 25 && column < POSITIONS && row < POSITIONS)
