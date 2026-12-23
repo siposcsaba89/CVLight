@@ -1,0 +1,12 @@
+# cmake -DKERNELS=<src/kernels> -P check_kernels.cmake
+file(STRINGS ${KERNELS}/spirv/sources.sha256 stored)
+file(GLOB sources ${KERNELS}/*.cl)
+foreach(source ${sources})
+    get_filename_component(name ${source} NAME_WE)
+    file(READ ${source} text)
+    string(REPLACE "\r\n" "\n" text "${text}")
+    string(SHA256 hash "${text}")
+    if (NOT EXISTS ${KERNELS}/spirv/${name}.spv OR NOT "${hash} ${name}" IN_LIST stored)
+        message(SEND_ERROR "${name}.spv is older than its source, run tools/compile_kernels.py")
+    endif()
+endforeach()

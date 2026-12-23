@@ -1,0 +1,2 @@
+*.spv binary
+*.sha256 text eol=lf

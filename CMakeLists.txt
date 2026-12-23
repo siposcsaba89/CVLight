@@ -147,6 +147,13 @@ if (BUILD_TESTING)
     enable_testing()
     add_test(NAME test_file_utils COMMAND test_file_utils)
 endif()
+option(BUILD_UNIT_TESTS "Build the unit tests" OFF)
+if (BUILD_UNIT_TESTS)
+    enable_testing()
+    add_test(NAME CVLight_kernels_are_compiled COMMAND ${CMAKE_COMMAND}
+        -DKERNELS=${CMAKE_CURRENT_SOURCE_DIR}/src/kernels -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_kernels.cmake)
+endif()
+
 # uninstall target
 if(NOT TARGET uninstall)
     configure_file(

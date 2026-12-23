@@ -120,7 +120,8 @@ void camera_look_kernel_sRGB(
         const float luma = stage[0] * r + stage[1] * g + stage[2] * b;
         global const float * knots = stage + 7;
         global const float * gains = knots + SATURATION_KNOTS;
-        float saturation = luma <= knots[0] ? gains[0] : gains[SATURATION_KNOTS - 1];
+        const int outer = luma <= knots[0] ? 0 : SATURATION_KNOTS - 1;
+        float saturation = gains[outer];
         for (int k = 0; k < SATURATION_KNOTS - 1; ++k)
         {
             if (luma > knots[k] && luma <= knots[k + 1])
