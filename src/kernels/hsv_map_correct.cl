@@ -185,12 +185,90 @@ inline float2 convertToPreview(const global float * d_T_Sensor_Preview,
     return ret;
 }
 
-// The matrix contains the white balance, so a channel is blown out above its value for white, not above 1.
-inline float4 toProPhoto(const global float * T_RGB_cam, const global float * camera_white, float4 rgb)
+inline float4 clipToWhite(const global float * camera_white, float4 rgb)
 {
     rgb.x = min(rgb.x, camera_white[0]);
     rgb.y = min(rgb.y, camera_white[1]);
     rgb.z = min(rgb.z, camera_white[2]);
+    return rgb;
+}
+
+// The average over the area of an output pixel, which can be turned by any angle. The caller chooses an image in which
+// this area is less than 3 pixels wide. Images that are not made smaller are interpolated.
+inline float4 readPhoto(
+    read_only image2d_t img,
+    const global float * camera_white,
+    const global float * T,
+    int x, int y)
+{
+    const float2 centre = convertToPreview(T, x, y);
+    const float2 across = (float2)(T[0], T[3]);
+    const float2 down = (float2)(T[1], T[4]);
+    if (max(length(across), length(down)) < 1.001f)
+    {
+        const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
+            CLK_ADDRESS_CLAMP_TO_EDGE |
+            CLK_FILTER_LINEAR;
+        return read_imagef(img, samplerA, centre);
+    }
+
+    const sampler_t samplerN = CLK_NORMALIZED_COORDS_FALSE |
+        CLK_ADDRESS_CLAMP_TO_EDGE |
+        CLK_FILTER_NEAREST;
+    const float determinant = across.x * down.y - down.x * across.y;
+    const float2 to_x = (float2)(down.y, -down.x) / determinant;
+    const float2 to_y = (float2)(-across.y, across.x) / determinant;
+    const float2 pixel = (float2)(length(to_x), length(to_y)); // a photo pixel, measured in output pixels
+    const float2 reach = 0.5f + 0.5f * pixel;
+    const float2 extent = fabs(across) * reach.x + fabs(down) * reach.y;
+    const int2 first = convert_int2(ceil(centre - extent - 0.5f));
+    const int2 last = min(convert_int2(floor(centre + extent - 0.5f)), first + 7);
+
+    float4 sum = 0.0f;
+    float weights = 0.0f;
+    for (int j = first.y; j <= last.y; ++j)
+    {
+        for (int i = first.x; i <= last.x; ++i)
+        {
+            const float2 offset = (float2)(i + 0.5f, j + 0.5f) - centre;
+            // for an upright grid these are the exact shares of the photo pixel that the output pixel covers
+            const float weight_x = clamp(reach.x - fabs(dot(to_x, offset)), 0.0f, min(pixel.x, 1.0f));
+            const float weight_y = clamp(reach.y - fabs(dot(to_y, offset)), 0.0f, min(pixel.y, 1.0f));
+            const float weight = weight_x * weight_y;
+            if (weight > 0.0f)
+            {
+                // clipped before the average, otherwise the edges of blown-out areas become pink
+                sum += weight * clipToWhite(camera_white, read_imagef(img, samplerN, (int2)(i, j)));
+                weights += weight;
+            }
+        }
+    }
+    return sum / weights;
+}
+
+kernel
+void half_size_kernel(
+    read_only image2d_t img,
+    write_only image2d_t img_out,
+    global const float * camera_white)
+{
+    const int2 position = (int2)(get_global_id(0), get_global_id(1));
+    const int2 img_dim = get_image_dim(img_out);
+    if (position.x >= img_dim.x || position.y >= img_dim.y)
+        return;
+    const sampler_t samplerN = CLK_NORMALIZED_COORDS_FALSE |
+        CLK_ADDRESS_CLAMP_TO_EDGE |
+        CLK_FILTER_NEAREST;
+    float4 sum = 0.0f;
+    for (int k = 0; k < 4; ++k)
+        sum += clipToWhite(camera_white, read_imagef(img, samplerN, position * 2 + (int2)(k % 2, k / 2)));
+    write_imagef(img_out, position, 0.25f * sum);
+}
+
+// The matrix contains the white balance, so a channel is blown out above its value for white, not above 1.
+inline float4 toProPhoto(const global float * T_RGB_cam, const global float * camera_white, float4 rgb)
+{
+    rgb = clipToWhite(camera_white, rgb);
     return (float4)(
         clamp((T_RGB_cam[0] * rgb.x + T_RGB_cam[1] * rgb.y + T_RGB_cam[2] * rgb.z), 0.0f, 1.0f),
         clamp((T_RGB_cam[3] * rgb.x + T_RGB_cam[4] * rgb.y + T_RGB_cam[5] * rgb.z), 0.0f, 1.0f),
@@ -218,15 +296,11 @@ void hue_sat_correction_kernel(
 {
     int i = get_global_id(0);
     int j = get_global_id(1);
-    float2 xy = convertToPreview(d_T_Sensor_Preview, i, j + first_row);
-    const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
-        CLK_ADDRESS_CLAMP_TO_EDGE |
-        CLK_FILTER_LINEAR;
 
     int2 img_dim = get_image_dim(img_out);
     if (i < img_dim.x && j < img_dim.y)
     {
-        float4 rgb = read_imagef(img, samplerA, xy);
+        float4 rgb = readPhoto(img, camera_white, d_T_Sensor_Preview, i, j + first_row);
         rgb = toProPhoto(T_RGB_cam, camera_white, rgb);
 
         //hue sat correction
@@ -261,15 +335,11 @@ void hue_sat_map_lt_kernel(
 {
     int i = get_global_id(0);
     int j = get_global_id(1);
-    float2 xy = convertToPreview(d_T_Sensor_Preview, i, j + first_row);
-    const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
-        CLK_ADDRESS_CLAMP_TO_EDGE |
-        CLK_FILTER_LINEAR;
 
     int2 img_dim = get_image_dim(img_out);
     if (i < img_dim.x && j < img_dim.y)
     {
-        float4 rgb = read_imagef(img, samplerA, xy);
+        float4 rgb = readPhoto(img, camera_white, d_T_Sensor_Preview, i, j + first_row);
 
         rgb = toProPhoto(T_RGB_cam, camera_white, rgb);
 
@@ -303,15 +373,11 @@ void hue_sat_map_kernel(
 {
     int i = get_global_id(0);
     int j = get_global_id(1);
-    float2 xy = convertToPreview(d_T_Sensor_Preview, i, j + first_row);
-    const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
-        CLK_ADDRESS_CLAMP_TO_EDGE |
-        CLK_FILTER_LINEAR;
     
     int2 img_dim = get_image_dim(img_out);
     if (i < img_dim.x && j < img_dim.y)
     {
-        float4 rgb = read_imagef(img, samplerA, xy);
+        float4 rgb = readPhoto(img, camera_white, d_T_Sensor_Preview, i, j + first_row);
         rgb = toProPhoto(T_RGB_cam, camera_white, rgb);
     
         //hue sat correction
@@ -344,15 +410,11 @@ void rgb_exposure_ramp_kernel(
 {
     int i = get_global_id(0);
     int j = get_global_id(1);
-    float2 xy = convertToPreview(d_T_Sensor_Preview, i, j + first_row);
-    const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
-        CLK_ADDRESS_CLAMP_TO_EDGE |
-        CLK_FILTER_LINEAR;
 
     int2 img_dim = get_image_dim(img_out);
     if (i < img_dim.x && j < img_dim.y)
     {
-        float4 rgb = read_imagef(img, samplerA, xy);
+        float4 rgb = readPhoto(img, camera_white, d_T_Sensor_Preview, i, j + first_row);
 
         rgb = toProPhoto(T_RGB_cam, camera_white, rgb);
 

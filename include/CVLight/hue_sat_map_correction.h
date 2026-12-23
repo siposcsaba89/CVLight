@@ -26,6 +26,12 @@ namespace cvl
             const napalm::Img * d_look_table,
             int32_t device_queue_id = 0,
             int32_t first_row = 0); /// row of the whole output where the output image starts
+        /// Averages 2 x 2 pixels after clipping them to white. An odd last row or column is repeated.
+        void halfSize(
+            const napalm::Img * cam_linear_RGB,
+            napalm::Img * smaller, /// half the size, rounded up
+            napalm::Buffer * d_camera_white,
+            int32_t device_queue_id = 0);
 
 
     private:

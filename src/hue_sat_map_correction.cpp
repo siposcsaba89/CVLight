@@ -112,4 +112,21 @@ namespace cvl
         }
 
     }
+
+    void HSVCorrection::halfSize(
+        const napalm::Img * cam_linear_RGB,
+        napalm::Img * smaller,
+        napalm::Buffer * d_camera_white,
+        int32_t device_queue_id)
+    {
+        const int loc_size_x = 16;
+        const int loc_size_y = 16;
+        m_private->hsv_correctin("half_size_kernel")(
+            device_queue_id,
+            smaller->img_size.getBlocks(loc_size_x, loc_size_y),
+            napalm::ImgRegion(loc_size_x, loc_size_y),
+            cam_linear_RGB,
+            smaller,
+            d_camera_white);
+    }
 }
