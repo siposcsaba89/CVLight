@@ -1,0 +1,220 @@
+// Removes noise from overlapping blocks of 8 x 8 pixels. Each group writes 32 x 32 pixels.
+#define AREA 32
+#define BLOCK 8
+#define STEP 2
+#define PHASES 4 // blocks that are this many steps apart do not overlap
+#define POSITIONS 19 // of the blocks that touch the area, in one direction
+#define SIDE 44 // of the area with these blocks
+#define FIRST -6
+#define WORKERS 32
+
+#define C1 0.4903926402f
+#define C2 0.4619397663f
+#define C3 0.4157348062f
+#define C5 0.2777851165f
+#define C6 0.1913417162f
+#define C7 0.0975451610f
+#define ROOT 0.3535533906f
+
+constant sampler_t SAMPLER = CLK_NORMALIZED_COORDS_FALSE | CLK_ADDRESS_CLAMP_TO_EDGE | CLK_FILTER_NEAREST;
+
+typedef struct
+{
+    float4 l[8];
+    float4 r[8];
+} Block;
+
+#define FORWARD(x) \
+{ \
+    const float4 s0 = x[0] + x[7], s1 = x[1] + x[6], s2 = x[2] + x[5], s3 = x[3] + x[4]; \
+    const float4 d0 = x[0] - x[7], d1 = x[1] - x[6], d2 = x[2] - x[5], d3 = x[3] - x[4]; \
+    const float4 a0 = s0 + s3, a1 = s1 + s2, a2 = s1 - s2, a3 = s0 - s3; \
+    x[0] = (a0 + a1) * ROOT; \
+    x[4] = (a0 - a1) * ROOT; \
+    x[2] = a3 * C2 + a2 * C6; \
+    x[6] = a3 * C6 - a2 * C2; \
+    x[1] = d0 * C1 + d1 * C3 + d2 * C5 + d3 * C7; \
+    x[3] = d0 * C3 - d1 * C7 - d2 * C1 - d3 * C5; \
+    x[5] = d0 * C5 - d1 * C1 + d2 * C7 + d3 * C3; \
+    x[7] = d0 * C7 - d1 * C5 + d2 * C3 - d3 * C1; \
+}
+
+#define INVERSE(x) \
+{ \
+    const float4 e0 = (x[0] + x[4]) * ROOT, e1 = (x[0] - x[4]) * ROOT; \
+    const float4 e2 = x[2] * C2 + x[6] * C6, e3 = x[2] * C6 - x[6] * C2; \
+    const float4 o0 = x[1] * C1 + x[3] * C3 + x[5] * C5 + x[7] * C7; \
+    const float4 o1 = x[1] * C3 - x[3] * C7 - x[5] * C1 - x[7] * C5; \
+    const float4 o2 = x[1] * C5 - x[3] * C1 + x[5] * C7 + x[7] * C3; \
+    const float4 o3 = x[1] * C7 - x[3] * C5 + x[5] * C3 - x[7] * C1; \
+    const float4 b0 = e0 + e2, b1 = e1 + e3, b2 = e1 - e3, b3 = e0 - e2; \
+    x[0] = b0 + o0; \
+    x[7] = b0 - o0; \
+    x[1] = b1 + o1; \
+    x[6] = b1 - o1; \
+    x[2] = b2 + o2; \
+    x[5] = b2 - o2; \
+    x[3] = b3 + o3; \
+    x[4] = b3 - o3; \
+}
+
+#define TRANSPOSE4(a, i, b, j) \
+{ \
+    const float4 p0 = a[i], p1 = a[i + 1], p2 = a[i + 2], p3 = a[i + 3]; \
+    const float4 q0 = b[j], q1 = b[j + 1], q2 = b[j + 2], q3 = b[j + 3]; \
+    b[j] = (float4)(p0.x, p1.x, p2.x, p3.x); \
+    b[j + 1] = (float4)(p0.y, p1.y, p2.y, p3.y); \
+    b[j + 2] = (float4)(p0.z, p1.z, p2.z, p3.z); \
+    b[j + 3] = (float4)(p0.w, p1.w, p2.w, p3.w); \
+    a[i] = (float4)(q0.x, q1.x, q2.x, q3.x); \
+    a[i + 1] = (float4)(q0.y, q1.y, q2.y, q3.y); \
+    a[i + 2] = (float4)(q0.z, q1.z, q2.z, q3.z); \
+    a[i + 3] = (float4)(q0.w, q1.w, q2.w, q3.w); \
+}
+
+#define TRANSPOSE_DIAGONAL(a, i) \
+{ \
+    const float4 p0 = a[i], p1 = a[i + 1], p2 = a[i + 2], p3 = a[i + 3]; \
+    a[i] = (float4)(p0.x, p1.x, p2.x, p3.x); \
+    a[i + 1] = (float4)(p0.y, p1.y, p2.y, p3.y); \
+    a[i + 2] = (float4)(p0.z, p1.z, p2.z, p3.z); \
+    a[i + 3] = (float4)(p0.w, p1.w, p2.w, p3.w); \
+}
+
+#define TRANSPOSE(b) \
+    TRANSPOSE_DIAGONAL(b.l, 0) \
+    TRANSPOSE_DIAGONAL(b.r, 4) \
+    TRANSPOSE4(b.r, 0, b.l, 4)
+
+#define PIXEL(image, column, row) read_imagef(image, SAMPLER, (int2)(column, row)).x
+
+#define LOAD_ROW(b, image, i) \
+    b.l[i] = (float4)(PIXEL(image, x, y + i), PIXEL(image, x + 1, y + i), PIXEL(image, x + 2, y + i), PIXEL(image, x + 3, y + i)); \
+    b.r[i] = (float4)(PIXEL(image, x + 4, y + i), PIXEL(image, x + 5, y + i), PIXEL(image, x + 6, y + i), PIXEL(image, x + 7, y + i));
+
+#define ALL_ROWS(DO) DO(0) DO(1) DO(2) DO(3) DO(4) DO(5) DO(6) DO(7)
+
+/// table: the variance of each coefficient of flat noise with the variance 1, then the same with the weights of the limit.
+/// Both are transposed, because the block is.
+kernel __attribute__((reqd_work_group_size(WORKERS, 1, 1)))
+void detail_dct(read_only image2d_t input, read_only image2d_t variance, read_only image2d_t pilot, write_only image2d_t output,
+    global const float * table, int table_start, int with_pilot, float limit)
+{
+    local float sum[SIDE * SIDE];
+    local float weights[SIDE * SIDE];
+    const int id = get_local_id(0);
+    const int2 origin = (int2)(get_group_id(0), get_group_id(1)) * AREA + FIRST;
+    for (int i = id; i < SIDE * SIDE; i += WORKERS)
+    {
+        sum[i] = 0.0f;
+        weights[i] = 0.0f;
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+
+    const float window[8] = {0.3420201433f, 0.6427876097f, 0.8660254038f, 0.9848077530f, 0.9848077530f, 0.8660254038f,
+        0.6427876097f, 0.3420201433f};
+    for (int phase = 0; phase < PHASES * PHASES; ++phase)
+    {
+        const int column = phase % PHASES + id % 5 * PHASES;
+        const int row = phase / PHASES + id / 5 * PHASES;
+        if (id < 25 && column < POSITIONS && row < POSITIONS)
+        {
+            const int x = origin.x + column * STEP;
+            const int y = origin.y + row * STEP;
+            const float noise = 0.25f * (PIXEL(variance, x + 2, y + 2) + PIXEL(variance, x + 5, y + 2) +
+                PIXEL(variance, x + 2, y + 5) + PIXEL(variance, x + 5, y + 5));
+            Block b;
+#define LOAD(i) LOAD_ROW(b, input, i)
+            ALL_ROWS(LOAD)
+            FORWARD(b.l)
+            FORWARD(b.r)
+            TRANSPOSE(b)
+            FORWARD(b.l)
+            FORWARD(b.r)
+            const float mean = b.l[0].x;
+            float energy = 0.0f;
+            if (with_pilot)
+            {
+                Block p;
+#define LOAD_PILOT(i) LOAD_ROW(p, pilot, i)
+                ALL_ROWS(LOAD_PILOT)
+                FORWARD(p.l)
+                FORWARD(p.r)
+                TRANSPOSE(p)
+                FORWARD(p.l)
+                FORWARD(p.r)
+#define WIENER(i) \
+                { \
+                    const float4 ql = p.l[i] * p.l[i], qr = p.r[i] * p.r[i]; \
+                    const float4 gl = ql / (ql + limit * noise * vload4(2 * i + 16, table + table_start) + 1e-14f); \
+                    const float4 gr = qr / (qr + limit * noise * vload4(2 * i + 17, table + table_start) + 1e-14f); \
+                    b.l[i] *= gl; \
+                    b.r[i] *= gr; \
+                    energy += dot(gl * gl, vload4(2 * i, table + table_start)) + dot(gr * gr, vload4(2 * i + 1, table + table_start)); \
+                    if (i == 0) \
+                        energy += (1.0f - gl.x * gl.x) * table[table_start]; \
+                }
+                ALL_ROWS(WIENER)
+            }
+            else
+            {
+#define THRESHOLD(i) \
+                { \
+                    const float4 gl = select((float4)(0.0f), (float4)(1.0f), \
+                        b.l[i] * b.l[i] > limit * noise * vload4(2 * i + 16, table + table_start)); \
+                    const float4 gr = select((float4)(0.0f), (float4)(1.0f), \
+                        b.r[i] * b.r[i] > limit * noise * vload4(2 * i + 17, table + table_start)); \
+                    b.l[i] *= gl; \
+                    b.r[i] *= gr; \
+                    energy += dot(gl, vload4(2 * i, table + table_start)) + dot(gr, vload4(2 * i + 1, table + table_start)); \
+                    if (i == 0) \
+                        energy += (1.0f - gl.x) * table[table_start]; \
+                }
+                ALL_ROWS(THRESHOLD)
+            }
+            b.l[0].x = mean;
+            INVERSE(b.l)
+            INVERSE(b.r)
+            TRANSPOSE(b)
+            INVERSE(b.l)
+            INVERSE(b.r)
+            const float weight = 1.0f / (1e-3f + energy);
+            const float4 window_l = (float4)(window[0], window[1], window[2], window[3]);
+            const float4 window_r = window_l.wzyx;
+#define ADD(i) \
+            { \
+                const int at = (row * STEP + i) * SIDE + column * STEP; \
+                const float4 wl = weight * window[i] * window_l, wr = weight * window[i] * window_r; \
+                const float4 vl = b.l[i] * wl, vr = b.r[i] * wr; \
+                sum[at] += vl.x; \
+                sum[at + 1] += vl.y; \
+                sum[at + 2] += vl.z; \
+                sum[at + 3] += vl.w; \
+                sum[at + 4] += vr.x; \
+                sum[at + 5] += vr.y; \
+                sum[at + 6] += vr.z; \
+                sum[at + 7] += vr.w; \
+                weights[at] += wl.x; \
+                weights[at + 1] += wl.y; \
+                weights[at + 2] += wl.z; \
+                weights[at + 3] += wl.w; \
+                weights[at + 4] += wr.x; \
+                weights[at + 5] += wr.y; \
+                weights[at + 6] += wr.z; \
+                weights[at + 7] += wr.w; \
+            }
+            ALL_ROWS(ADD)
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+    }
+
+    const int2 size = get_image_dim(output);
+    for (int i = id; i < AREA * AREA; i += WORKERS)
+    {
+        const int2 place = (int2)(i % AREA, i / AREA);
+        const int2 target = origin - FIRST + place;
+        const int at = (place.y - FIRST) * SIDE + place.x - FIRST;
+        if (target.x < size.x && target.y < size.y)
+            write_imagef(output, target, sum[at] / weights[at]);
+    }
+}

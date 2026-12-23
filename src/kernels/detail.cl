@@ -1,0 +1,338 @@
+// The steps of the detail image around the demosaic and the block filter. They work on one tile, whose pixels outside
+// of the photo are mirrored. The noise model starts with the as-shot multipliers and the offset of the brightness,
+// then come 4 numbers for each band of each channel (brightness, red - green, blue - green).
+constant sampler_t SAMPLER = CLK_NORMALIZED_COORDS_FALSE | CLK_ADDRESS_CLAMP_TO_EDGE | CLK_FILTER_NEAREST;
+#define BANDS 6
+#define FIRST_BAND 4
+#define SMALL 8
+
+#define INLINE inline __attribute__((always_inline))
+
+INLINE float4 at(read_only image2d_t image, int2 place)
+{
+    return read_imagef(image, SAMPLER, place);
+}
+
+INLINE int mirror(int x, int n)
+{
+    const int period = max(2 * (n - 1), 1);
+    x = (int)abs(x) % period;
+    return x < n ? x : period - x;
+}
+
+INLINE float brightness(float3 colour)
+{
+    return (colour.x + 2.0f * colour.y + colour.z) * 0.25f;
+}
+
+/// local holds the mean colour and the brightness with the offset
+INLINE float variance(global const float * noise, float4 local_mean, int channel, int band)
+{
+    const float4 k = vload4(channel * BANDS + band, noise + FIRST_BAND);
+    return (dot(k.xyz, local_mean.xyz) + k.w) / (4.0f * local_mean.w);
+}
+
+INLINE float brightnessVariance(global const float * noise, float4 local_mean)
+{
+    float sum = 0.0f;
+    for (int band = 0; band < BANDS; ++band)
+        sum += variance(noise, local_mean, 0, band);
+    return sum;
+}
+
+/// Limits single pixels to the range of the neighbours of the same colour, widened by the noise.
+kernel void detail_repair(read_only image2d_t linear_photo, write_only image2d_t output, float black, int first_x, int first_y,
+    int width, int height, float noise_scale, float noise_offset, float limit)
+{
+    const int2 place = (int2)(get_global_id(0), get_global_id(1));
+    const int x = place.x + first_x, y = place.y + first_y;
+    float low = 1e9f, high = -1e9f, own = 0.0f;
+    for (int row = -2; row <= 2; row += 2)
+    {
+        for (int column = -2; column <= 2; column += 2)
+        {
+            const float value = at(linear_photo, (int2)(mirror(x + column, width), mirror(y + row, height))).x;
+            if (row == 0 && column == 0)
+                own = value;
+            else
+            {
+                low = min(low, value);
+                high = max(high, value);
+            }
+        }
+    }
+    const float scale = 1.0f / (1.0f - black);
+    own = (own - black) * scale;
+    low = (low - black) * scale;
+    high = (high - black) * scale;
+    const float width_of_noise = limit * sqrt(noise_scale * max(0.5f * (low + high), 0.0f) + noise_offset);
+    write_imagef(output, place, clamp(own, low - width_of_noise, high + width_of_noise));
+}
+
+/// A symmetric filter in one direction. The weights start with the one of the middle.
+kernel void detail_blur(read_only image2d_t input, write_only image2d_t output, global const float * weights, int first_weight,
+    int radius, int step_x, int step_y)
+{
+    const int2 place = (int2)(get_global_id(0), get_global_id(1));
+    float4 sum = at(input, place) * weights[first_weight];
+    for (int i = 1; i <= radius; ++i)
+    {
+        const int2 distance = (int2)(step_x, step_y) * i;
+        sum += (at(input, place + distance) + at(input, place - distance)) * weights[first_weight + i];
+    }
+    write_imagef(output, place, sum);
+}
+
+/// The blurred camera colours become the mean colour with the multipliers and the brightness with the offset.
+kernel void detail_local_mean(read_only image2d_t blurred, write_only image2d_t output, global const float * noise)
+{
+    const int2 place = (int2)(get_global_id(0), get_global_id(1));
+    const float3 mean = max(at(blurred, place).xyz * vload3(0, noise), 0.0f);
+    write_imagef(output, place, (float4)(mean, brightness(mean) + noise[3]));
+}
+
+INLINE float rootOfBrightness(read_only image2d_t colours, int2 place, global const float * noise)
+{
+    return sqrt(max(brightness(at(colours, place).xyz * vload3(0, noise)) + noise[3], 0.0f));
+}
+
+/// The square root of the brightness, single pixels limited to the range of the neighbours, and its variance.
+kernel void detail_brightness(read_only image2d_t colours, read_only image2d_t local_mean, write_only image2d_t output,
+    write_only image2d_t output_variance, global const float * noise, float strength, float limit)
+{
+    const int2 place = (int2)(get_global_id(0), get_global_id(1));
+    const float v = strength * brightnessVariance(noise, at(local_mean, place));
+    float low = 1e9f, high = -1e9f;
+    for (int row = -1; row <= 1; ++row)
+    {
+        for (int column = -1; column <= 1; ++column)
+        {
+            if (row == 0 && column == 0)
+                continue;
+            const float value = rootOfBrightness(colours, place + (int2)(column, row), noise);
+            low = min(low, value);
+            high = max(high, value);
+        }
+    }
+    const float more = limit * sqrt(v);
+    write_imagef(output, place, clamp(rootOfBrightness(colours, place, noise), low - more, high + more));
+    write_imagef(output_variance, place, v);
+}
+
+kernel void detail_half(read_only image2d_t input, write_only image2d_t output)
+{
+    const int2 place = (int2)(get_global_id(0), get_global_id(1));
+    const int2 first = place * 2;
+    write_imagef(output, place, 0.25f * (at(input, first) + at(input, first + (int2)(1, 0)) + at(input, first + (int2)(0, 1)) +
+        at(input, first + (int2)(1, 1))));
+}
+
+kernel void detail_removed(read_only image2d_t before, read_only image2d_t after, write_only image2d_t output)
+{
+    const int2 place = (int2)(get_global_id(0), get_global_id(1));
+    write_imagef(output, place, at(before, place) - at(after, place));
+}
+
+/// What the filter of the smaller image changed against the larger one.
+kernel void detail_difference(read_only image2d_t larger, read_only image2d_t smaller, write_only image2d_t output)
+{
+    const int2 place = (int2)(get_global_id(0), get_global_id(1));
+    const int2 first = place * 2;
+    write_imagef(output, place, at(smaller, place) - 0.25f * (at(larger, first) + at(larger, first + (int2)(1, 0)) +
+        at(larger, first + (int2)(0, 1)) + at(larger, first + (int2)(1, 1))));
+}
+
+/// Adds the difference, enlarged to twice its size with a bicubic filter.
+kernel void detail_add_larger(read_only image2d_t input, read_only image2d_t difference, write_only image2d_t output)
+{
+    const int2 place = (int2)(get_global_id(0), get_global_id(1));
+    const float near[4] = {-0.03515625f, 0.26171875f, 0.87890625f, -0.10546875f};
+    const int2 odd = place & 1;
+    const int2 first = (place + 1) / 2 - 2;
+    float sum = 0.0f;
+    for (int row = 0; row < 4; ++row)
+        for (int column = 0; column < 4; ++column)
+            sum += at(difference, first + (int2)(column, row)).x * near[odd.x ? 3 - column : column] * near[odd.y ? 3 - row : row];
+    write_imagef(output, place, at(input, place).x + sum);
+}
+
+/// The colour differences, divided so that their noise depends less on the brightness, and the clean brightness.
+kernel void detail_colour_start(read_only image2d_t colours, read_only image2d_t clean, read_only image2d_t local_mean,
+    read_only image2d_t variances, write_only image2d_t output, global const float * noise, float bias)
+{
+    const int2 place = (int2)(get_global_id(0), get_global_id(1));
+    const float3 colour = at(colours, place).xyz * vload3(0, noise);
+    const float y = at(clean, place).x;
+    const float t = max(at(local_mean, place).w, 0.25f * noise[3]);
+    const float root = y + bias * at(variances, place).x / (2.0f * sqrt(t));
+    const float scale = 0.5f / sqrt(max(root * root, 0.25f * noise[3]));
+    write_imagef(output, place, (float4)((colour.x - colour.y) * scale, (colour.z - colour.y) * scale, y, 0.0f));
+}
+
+/// One level of the edge-avoiding wavelet: the smoother colours and what was taken out of them.
+kernel void detail_colour_level(read_only image2d_t input, read_only image2d_t local_mean, write_only image2d_t output,
+    write_only image2d_t taken, global const float * noise, int level, int step, float strength, float range_brightness, float range_colour)
+{
+    const int2 place = (int2)(get_global_id(0), get_global_id(1));
+    const float weights[3] = {0.375f, 0.25f, 0.0625f};
+    const float rest[3] = {0.75f, 0.19f, 0.06f};
+    const float4 mean = at(local_mean, place);
+    const float4 own = at(input, place);
+    float2 remaining = 0.0f;
+    for (int band = level; band < 8; ++band)
+    {
+        const float share = band < BANDS - 1 ? 1.0f : rest[band - BANDS + 1];
+        const int known = min(band, BANDS - 1);
+        remaining += share * (float2)(variance(noise, mean, 1, known), variance(noise, mean, 2, known));
+    }
+    const float2 per_colour = 1.0f / (range_colour * range_colour * strength * remaining);
+    const float per_brightness = 1.0f / (range_brightness * range_brightness * variance(noise, mean, 0, 0));
+    float4 sum = 0.0f;
+    for (int row = -2; row <= 2; ++row)
+    {
+        for (int column = -2; column <= 2; ++column)
+        {
+            const float4 other = at(input, place + (int2)(column, row) * step);
+            const float4 difference = other - own;
+            const float distance = difference.z * difference.z * per_brightness + dot(difference.xy * difference.xy, per_colour);
+            const float weight = weights[abs(row)] * weights[abs(column)] * exp(-0.5f * distance);
+            sum += weight * (float4)(other.xy, 0.0f, 1.0f);
+        }
+    }
+    const float2 smooth = sum.xy / sum.w;
+    write_imagef(output, place, (float4)(smooth, own.z, 0.0f));
+    write_imagef(taken, place, (float4)(own.xy - smooth, 0.0f, 0.0f));
+}
+
+/// Keeps the part of the taken colours that is stronger than the noise.
+kernel void detail_colour_keep(read_only image2d_t taken, read_only image2d_t local_mean, global float * kept, global const float * noise,
+    int level, int step, float strength, float limit)
+{
+    const int2 place = (int2)(get_global_id(0), get_global_id(1));
+    const int2 size = get_image_dim(taken);
+    if (place.x >= size.x || place.y >= size.y)
+        return;
+    const float rest[3] = {0.75f, 0.19f, 0.06f};
+    const float share = level < BANDS - 1 ? 1.0f : rest[level - BANDS + 1];
+    const int band = min(level, BANDS - 1);
+    const float4 mean = at(local_mean, place);
+    float2 energy = 0.0f;
+    for (int row = -2; row <= 2; ++row)
+    {
+        for (int column = -2; column <= 2; ++column)
+        {
+            const float2 value = at(taken, place + (int2)(column, row) * step).xy;
+            energy += value * value;
+        }
+    }
+    energy /= 25.0f * strength * share * (float2)(variance(noise, mean, 1, band), variance(noise, mean, 2, band));
+    const float gain = max(0.0f, 1.0f - limit / max(0.5f * (energy.x + energy.y), 1e-9f));
+    const int index = place.y * size.x + place.x;
+    const float2 before = level == 0 || (step == 1 && level == 3) ? (float2)(0.0f) : vload2(index, kept);
+    vstore2(before + gain * at(taken, place).xy, index, kept);
+}
+
+/// The middle of the tile in 1/8 of the size, for the levels that need the whole photo.
+kernel void detail_colour_small(read_only image2d_t input, write_only image2d_t output, int margin, int first_x, int first_y,
+    int columns, int rows)
+{
+    const int2 place = (int2)(get_global_id(0), get_global_id(1));
+    if (place.x >= columns || place.y >= rows)
+        return;
+    float4 sum = 0.0f;
+    for (int row = 0; row < SMALL; ++row)
+        for (int column = 0; column < SMALL; ++column)
+            sum += at(input, place * SMALL + margin + (int2)(column, row));
+    write_imagef(output, place + (int2)(first_x, first_y), sum / (float)(SMALL * SMALL));
+}
+
+/// What the levels in the small image changed.
+kernel void detail_colour_change(read_only image2d_t before, read_only image2d_t smooth, global const float * kept, write_only image2d_t output)
+{
+    const int2 place = (int2)(get_global_id(0), get_global_id(1));
+    const int2 size = get_image_dim(before);
+    if (place.x >= size.x || place.y >= size.y)
+        return;
+    const float2 change = vload2(place.y * size.x + place.x, kept) + at(smooth, place).xy - at(before, place).xy;
+    write_imagef(output, place, (float4)(change, 0.0f, 0.0f));
+}
+
+/// Writes the middle of the tile: the finished root of the brightness, the one for the colours, and the colour differences.
+kernel void detail_store(read_only image2d_t colours, read_only image2d_t clamped, read_only image2d_t clean, read_only image2d_t blurred,
+    read_only image2d_t variances, read_only image2d_t local_mean, read_only image2d_t grain_1, read_only image2d_t grain_2,
+    read_only image2d_t grain_3, read_only image2d_t grain_4, read_only image2d_t smooth, global const float * kept,
+    write_only image2d_t output, global const float * noise, global const float * settings, int margin, int first_x, int first_y,
+    int columns, int rows)
+{
+    const int2 target = (int2)(get_global_id(0), get_global_id(1));
+    if (target.x >= columns || target.y >= rows)
+        return;
+    const int2 place = target + margin;
+    const float opacity = settings[0], colour_opacity = settings[1], amount = settings[2], halo = settings[3];
+    const float mask = settings[4], mask_floor = settings[5], largest = settings[6];
+
+    const float y = at(clean, place).x;
+    float energy = 0.0f, low = 1e9f, high = -1e9f;
+    for (int row = -1; row <= 1; ++row)
+    {
+        for (int column = -1; column <= 1; ++column)
+        {
+            const int2 other = place + (int2)(column, row);
+            const float value = at(clean, other).x;
+            const float edge = value - at(blurred, other).x;
+            energy += edge * edge;
+            if (row != 0 || column != 0)
+            {
+                low = min(low, value);
+                high = max(high, value);
+            }
+        }
+    }
+    const float v = at(variances, place).x * settings[7];
+    const float edge = sqrt(energy / 9.0f) / (mask * sqrt(v) + mask_floor);
+    const float share = smoothstep(0.5f, 2.0f, edge);
+    const float range = halo * (high - low);
+    const float sharp = clamp(y + amount * share * (y - at(blurred, place).x), min(low - range, y), max(high + range, y));
+
+    const float removed = at(clamped, place).x - y;
+    const float grain = settings[8] * removed + settings[9] * at(grain_1, place).x + settings[10] * at(grain_2, place).x +
+        settings[11] * at(grain_3, place).x + settings[12] * at(grain_4, place).x;
+    const float t = max(at(local_mean, place).w, 0.25f * noise[3]);
+    const float bias = v / (2.0f * sqrt(t));
+    const float original = rootOfBrightness(colours, place, noise);
+    const float finished = sharp - y + mix(original, y + bias + grain, opacity);
+
+    const float root = y + opacity * bias;
+    const float3 colour = at(colours, place).xyz * vload3(0, noise);
+    const float2 own = (float2)(colour.x - colour.y, colour.z - colour.y) * (0.5f / sqrt(max(root * root, 0.25f * noise[3])));
+    float2 difference = own;
+    if (colour_opacity > 0.0f)
+        difference = mix(own, vload2(place.y * get_image_width(clean) + place.x, kept) + at(smooth, place).xy, colour_opacity);
+    write_imagef(output, target + (int2)(first_x, first_y),
+        (float4)(finished / largest, root / largest, difference / (4.0f * largest) + 0.5f));
+}
+
+/// Turns the stored values into camera colours, in place.
+kernel void detail_finish(read_only image2d_t input, write_only image2d_t output, read_only image2d_t change, global const float * noise,
+    float largest, float colour_opacity)
+{
+    const int2 place = (int2)(get_global_id(0), get_global_id(1));
+    const float4 stored = at(input, place);
+    const float finished = max(stored.x * largest, 0.0f);
+    const float root = stored.y * largest;
+    float2 difference = (stored.zw - 0.5f) * (4.0f * largest);
+    if (colour_opacity > 0.0f)
+    {
+        const float2 small = (convert_float2(place) + 0.5f) / (float)SMALL - 0.5f;
+        const float2 corner = floor(small);
+        const float2 part = small - corner;
+        const int2 first = convert_int2(corner);
+        const float2 upper = mix(at(change, first).xy, at(change, first + (int2)(1, 0)).xy, part.x);
+        const float2 lower = mix(at(change, first + (int2)(0, 1)).xy, at(change, first + (int2)(1, 1)).xy, part.x);
+        difference += colour_opacity * mix(upper, lower, part.y);
+    }
+    difference *= 2.0f * sqrt(max(root * root, 0.25f * noise[3]));
+    const float green = finished * finished - noise[3] - 0.25f * (difference.x + difference.y);
+    const float3 colour = (float3)(green + difference.x, green, green + difference.y) / vload3(0, noise);
+    write_imagef(output, place, (float4)(clamp(colour, 0.0f, 1.0f), 1.0f));
+}

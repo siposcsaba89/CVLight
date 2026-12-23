@@ -106,7 +106,9 @@ namespace cvl
             settings.black,
             settings.multipliers[0],
             settings.multipliers[1],
-            settings.multipliers[2]);
+            settings.multipliers[2],
+            settings.lowest,
+            settings.highest);
     }
 
 }

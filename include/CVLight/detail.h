@@ -1,0 +1,75 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <napalm/napalm.h>
+#include <color/sensor.h>
+#include "CVLight/rgb_linearize.h"
+
+namespace cvl
+{
+    /// The noise of a photo, for values from black to white as 0 to 1. The variance of a raw value x is scale * x + offset.
+    struct DetailNoise
+    {
+        static constexpr size_t CHANNELS = 3; /// brightness, red - green, blue - green
+        static constexpr size_t BANDS = 6; /// five levels of the wavelet and the rest
+        static constexpr size_t SCALES = 3; /// each half as large as the one before
+        using Coefficients = std::array<float, 64>;
+
+        float scale = 0.0f;
+        float offset = 0.0f;
+        std::array<float, 3> multipliers{1.0f, 1.0f, 1.0f}; /// as shot, green is 1
+        float brightness_offset = 0.0f; /// added before the square root
+        /// After the demosaic the variance of a band is the product with (red, green, blue, 1).
+        std::array<std::array<std::array<float, 4>, BANDS>, CHANNELS> bands{};
+        /// The variance of the coefficients of a block of flat noise, relative to that of the brightness. The first index is
+        /// the horizontal frequency.
+        std::array<Coefficients, SCALES> coefficients{};
+    };
+
+    struct DetailValues
+    {
+        float brightness = 1.0f; /// 0 to 1: share of the filtered brightness
+        float brightness_strength = 1.0f; /// factor for the variance of the noise
+        float colour = 1.0f;
+        float colour_strength = 1.0f;
+        float sharpening = 1.0f;
+
+        float hot_pixel_limit = 4.0f; /// in standard deviations
+        float speck_limit = 2.0f;
+        float threshold = 3.0f;
+        float second_pass = 1.0f;
+        float fine_weight = 0.5f; /// the limit grows by this for each frequency above 3
+        std::array<float, 5> grain{}; /// share of the removed noise that comes back, from fine to coarse
+        float colour_range_brightness = 1.5f; /// in standard deviations
+        float colour_range = 4.0f;
+        std::array<float, 7> colour_limits{};
+        float sharpening_mask = 0.15f; /// in standard deviations
+        float sharpening_floor = 0.0008f;
+        float sharpening_halo = 0.12f; /// share of the range of the neighbours
+    };
+
+    /// Reduces noise and sharpens between the linear raw image and the demosaiced photo. The photo is divided into tiles, so
+    /// that other work can run between them. After the last tile, finish() makes the picture.
+    class Detail
+    {
+    public:
+        explicit Detail(napalm::Context & ctx);
+        ~Detail();
+        Detail(const Detail &) = delete;
+        Detail & operator=(const Detail &) = delete;
+
+        /// Reserves the memory for tiles of this size, a multiple of 32, and for a photo of this size.
+        void start(napalm::ImgRegion photo_size, int32_t tile_size, const DetailNoise & noise, const DetailValues & values);
+        int32_t tileCount() const;
+        /// The output has 16 bits and four channels. Until finish() it holds other values than colours.
+        void processTile(int32_t tile, const napalm::Img & linear, float black, const color::MosaicInfo & mosaic,
+            RGBLinearize & demosaic, napalm::Img & output);
+        void finish(napalm::Img & output);
+        void releaseMemory();
+    private:
+        class Private;
+        std::unique_ptr<Private> m_private;
+    };
+}

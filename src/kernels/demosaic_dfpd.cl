@@ -375,7 +375,9 @@ void dfpd_demosaic_image_image_avalue_kernel(
     float black,
     float red,
     float green,
-    float blue)
+    float blue,
+    float lowest,
+    float highest)
 {
     // global size is rounded up to a multiple of THREADS_PER_BLOCK; every work-item
     // must still take part in the tile load / barriers, only the final write is guarded.
@@ -408,6 +410,6 @@ void dfpd_demosaic_image_image_avalue_kernel(
     {
         const int index = i + j * s_w;
         const float3 colour = ((float3)(R[index], G_v[index], B[index]) - LOCAL_BLACK) / (LOCAL_RANGE * multipliers);
-        write_imagef(rgb_out, (int2)(ii, jj), (float4)(clamp(colour, 0.0f, 1.0f), 1.0f));
+        write_imagef(rgb_out, (int2)(ii, jj), (float4)(clamp(colour, lowest, highest), 1.0f));
     }
 }

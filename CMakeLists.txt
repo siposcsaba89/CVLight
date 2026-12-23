@@ -22,6 +22,7 @@ find_package(Eigen3 REQUIRED CONFIG)
 set(PUBLIC_HDRS
     include/CVLight/cv_light.h
     include/CVLight/convert.h
+    include/CVLight/detail.h
     include/CVLight/rgb_linearize.h
     include/CVLight/hue_sat_map_correction.h
     include/CVLight/tone_mapping.h
@@ -31,6 +32,7 @@ set(PUBLIC_HDRS
 set(SRCS 
     src/cv_light.cpp
     src/convert.cpp
+    src/detail.cpp
     src/rgb_linearize.cpp
     src/hue_sat_map_correction.cpp
     src/tone_mapping.cpp
@@ -42,6 +44,8 @@ set (PROGRAMS
     src/kernels/spirv/convolv.spv
     src/kernels/spirv/kernel_convert.spv
     src/kernels/spirv/demosaic_dfpd.spv
+    src/kernels/spirv/detail.spv
+    src/kernels/spirv/detail_dct.spv
     src/kernels/spirv/linearize.spv
     src/kernels/spirv/kernel_histogram.spv
     src/kernels/spirv/hsv_map_correct.spv
