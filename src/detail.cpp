@@ -60,7 +60,8 @@ public:
     /// One size of the brightness.
     struct Scale
     {
-        Image input, variance, pilot, clean, work;
+        Image input, variance, clean, work;
+        Image pilot; /// also holds the input, so that the second pass reads both at once
     };
 
     struct Images
@@ -181,7 +182,7 @@ void Detail::start(Region photo_size, int32_t tile_size, const DetailNoise & noi
         for (size_t i = 0; i < images.scales.size(); ++i)
             for (Image * image : {&images.scales[i].input, &images.scales[i].variance, &images.scales[i].pilot,
                      &images.scales[i].clean, &images.scales[i].work})
-                *image = p.image(R, Region(full.x >> i, full.y >> i));
+                *image = p.image(image == &images.scales[i].pilot ? RG : R, Region(full.x >> i, full.y >> i));
         images.kept.reset(p.ctx.createBuffer(size_t(full.x) * full.y * 2 * sizeof(float)));
         const Region small = photo_size.getBlocks(SMALL, SMALL);
         for (Image * image : {&images.small_colours, &images.small_mean, &images.small_smooth[0], &images.small_smooth[1]})
@@ -202,6 +203,20 @@ void Detail::start(Region photo_size, int32_t tile_size, const DetailNoise & noi
     for (const auto & channel : noise.bands)
         for (const auto & band : channel)
             model.insert(model.end(), band.begin(), band.end());
+    const auto addSum = [&](const auto & channel, size_t first_band) {
+        constexpr std::array<float, 3> REST{0.75f, 0.19f, 0.06f}; /// the last band is shared by three levels
+        for (size_t i = 0; i < 4; ++i)
+        {
+            float sum = 0.0f;
+            for (size_t band = first_band; band < channel.size() + 2; ++band)
+                sum += band + 1 < channel.size() ? channel[band][i] : REST[band + 1 - channel.size()] * channel.back()[i];
+            model.push_back(sum);
+        }
+    };
+    addSum(noise.bands[0], 0);
+    for (size_t level = 0; level < LEVELS; ++level)
+        for (const size_t channel : {1, 2})
+            addSum(noise.bands[channel], level);
     p.images->noise = p.buffer(model);
 
     std::vector<float> tables;

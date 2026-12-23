@@ -1,9 +1,12 @@
 // The steps of the detail image around the demosaic and the block filter. They work on one tile, whose pixels outside
 // of the photo are mirrored. The noise model starts with the as-shot multipliers and the offset of the brightness,
-// then come 4 numbers for each band of each channel (brightness, red - green, blue - green).
+// then come 4 numbers for each band of each channel (brightness, red - green, blue - green), then the sum of all bands of the
+// brightness, and for each level the sums of the bands that are left in red - green and blue - green.
 constant sampler_t SAMPLER = CLK_NORMALIZED_COORDS_FALSE | CLK_ADDRESS_CLAMP_TO_EDGE | CLK_FILTER_NEAREST;
 #define BANDS 6
 #define FIRST_BAND 4
+#define ALL_BANDS (3 * BANDS)
+#define REMAINING (ALL_BANDS + 1)
 #define SMALL 8
 
 #define INLINE inline __attribute__((always_inline))
@@ -26,18 +29,15 @@ INLINE float brightness(float3 colour)
 }
 
 /// local holds the mean colour and the brightness with the offset
-INLINE float variance(global const float * noise, float4 local_mean, int channel, int band)
+INLINE float varianceAt(global const float * noise, float4 local_mean, int entry)
 {
-    const float4 k = vload4(channel * BANDS + band, noise + FIRST_BAND);
+    const float4 k = vload4(entry, noise + FIRST_BAND);
     return (dot(k.xyz, local_mean.xyz) + k.w) / (4.0f * local_mean.w);
 }
 
-INLINE float brightnessVariance(global const float * noise, float4 local_mean)
+INLINE float variance(global const float * noise, float4 local_mean, int channel, int band)
 {
-    float sum = 0.0f;
-    for (int band = 0; band < BANDS; ++band)
-        sum += variance(noise, local_mean, 0, band);
-    return sum;
+    return varianceAt(noise, local_mean, channel * BANDS + band);
 }
 
 /// Limits single pixels to the range of the neighbours of the same colour, widened by the noise.
@@ -101,7 +101,7 @@ kernel void detail_brightness(read_only image2d_t colours, read_only image2d_t l
     write_only image2d_t output_variance, global const float * noise, float strength, float limit)
 {
     const int2 place = (int2)(get_global_id(0), get_global_id(1));
-    const float v = strength * brightnessVariance(noise, at(local_mean, place));
+    const float v = strength * varianceAt(noise, at(local_mean, place), ALL_BANDS);
     float low = 1e9f, high = -1e9f;
     for (int row = -1; row <= 1; ++row)
     {
@@ -175,16 +175,9 @@ kernel void detail_colour_level(read_only image2d_t input, read_only image2d_t l
 {
     const int2 place = (int2)(get_global_id(0), get_global_id(1));
     const float weights[3] = {0.375f, 0.25f, 0.0625f};
-    const float rest[3] = {0.75f, 0.19f, 0.06f};
     const float4 mean = at(local_mean, place);
     const float4 own = at(input, place);
-    float2 remaining = 0.0f;
-    for (int band = level; band < 8; ++band)
-    {
-        const float share = band < BANDS - 1 ? 1.0f : rest[band - BANDS + 1];
-        const int known = min(band, BANDS - 1);
-        remaining += share * (float2)(variance(noise, mean, 1, known), variance(noise, mean, 2, known));
-    }
+    const float2 remaining = (float2)(varianceAt(noise, mean, REMAINING + 2 * level), varianceAt(noise, mean, REMAINING + 2 * level + 1));
     const float2 per_colour = 1.0f / (range_colour * range_colour * strength * remaining);
     const float per_brightness = 1.0f / (range_brightness * range_brightness * variance(noise, mean, 0, 0));
     float4 sum = 0.0f;

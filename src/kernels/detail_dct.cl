@@ -87,6 +87,7 @@ typedef struct
     TRANSPOSE4(b.r, 0, b.l, 4)
 
 #define PIXEL(image, column, row) read_imagef(image, SAMPLER, (int2)(column, row)).x
+#define BOTH(column, row) read_imagef(pilot, SAMPLER, (int2)(column, row)).xy
 
 #define LOAD_ROW(b, image, i) \
     b.l[i] = (float4)(PIXEL(image, x, y + i), PIXEL(image, x + 1, y + i), PIXEL(image, x + 2, y + i), PIXEL(image, x + 3, y + i)); \
@@ -95,20 +96,21 @@ typedef struct
 #define ALL_ROWS(DO) DO(0) DO(1) DO(2) DO(3) DO(4) DO(5) DO(6) DO(7)
 
 /// table: the variance of each coefficient of flat noise with the variance 1, then the same with the weights of the limit.
-/// Both are transposed, because the block is.
+/// Both are transposed, because the block is. Reading it from the global memory for each block took a third of the time.
+/// The first pass writes its estimate and the input. For the second one this image is the pilot.
 kernel __attribute__((reqd_work_group_size(WORKERS, 1, 1)))
 void detail_dct(read_only image2d_t input, read_only image2d_t variance, read_only image2d_t pilot, write_only image2d_t output,
     global const float * table, int table_start, int with_pilot, float limit)
 {
-    local float sum[SIDE * SIDE];
-    local float weights[SIDE * SIDE];
+    local float2 sums[SIDE * SIDE];
+    local float4 limits[WORKERS];
     const int id = get_local_id(0);
     const int2 origin = (int2)(get_group_id(0), get_group_id(1)) * AREA + FIRST;
     for (int i = id; i < SIDE * SIDE; i += WORKERS)
     {
-        sum[i] = 0.0f;
-        weights[i] = 0.0f;
+        sums[i] = 0.0f;
     }
+    limits[id] = vload4(id, table + table_start);
     barrier(CLK_LOCAL_MEM_FENCE);
 
     const float window[8] = {0.3420201433f, 0.6427876097f, 0.8660254038f, 0.9848077530f, 0.9848077530f, 0.8660254038f,
@@ -126,8 +128,25 @@ void detail_dct(read_only image2d_t input, read_only image2d_t variance, read_on
             const float noise = 0.25f * (PIXEL(variance, x + 2, y + 2) + PIXEL(variance, x + 5, y + 2) +
                 PIXEL(variance, x + 2, y + 5) + PIXEL(variance, x + 5, y + 5));
             Block b;
+            Block p;
+            if (with_pilot)
+            {
+#define LOAD_BOTH(i) \
+                { \
+                    const float2 c0 = BOTH(x, y + i), c1 = BOTH(x + 1, y + i), c2 = BOTH(x + 2, y + i), c3 = BOTH(x + 3, y + i); \
+                    const float2 c4 = BOTH(x + 4, y + i), c5 = BOTH(x + 5, y + i), c6 = BOTH(x + 6, y + i), c7 = BOTH(x + 7, y + i); \
+                    p.l[i] = (float4)(c0.x, c1.x, c2.x, c3.x); \
+                    p.r[i] = (float4)(c4.x, c5.x, c6.x, c7.x); \
+                    b.l[i] = (float4)(c0.y, c1.y, c2.y, c3.y); \
+                    b.r[i] = (float4)(c4.y, c5.y, c6.y, c7.y); \
+                }
+                ALL_ROWS(LOAD_BOTH)
+            }
+            else
+            {
 #define LOAD(i) LOAD_ROW(b, input, i)
-            ALL_ROWS(LOAD)
+                ALL_ROWS(LOAD)
+            }
             FORWARD(b.l)
             FORWARD(b.r)
             TRANSPOSE(b)
@@ -137,9 +156,6 @@ void detail_dct(read_only image2d_t input, read_only image2d_t variance, read_on
             float energy = 0.0f;
             if (with_pilot)
             {
-                Block p;
-#define LOAD_PILOT(i) LOAD_ROW(p, pilot, i)
-                ALL_ROWS(LOAD_PILOT)
                 FORWARD(p.l)
                 FORWARD(p.r)
                 TRANSPOSE(p)
@@ -148,13 +164,13 @@ void detail_dct(read_only image2d_t input, read_only image2d_t variance, read_on
 #define WIENER(i) \
                 { \
                     const float4 ql = p.l[i] * p.l[i], qr = p.r[i] * p.r[i]; \
-                    const float4 gl = ql / (ql + limit * noise * vload4(2 * i + 16, table + table_start) + 1e-14f); \
-                    const float4 gr = qr / (qr + limit * noise * vload4(2 * i + 17, table + table_start) + 1e-14f); \
+                    const float4 gl = ql / (ql + limit * noise * limits[2 * i + 16] + 1e-14f); \
+                    const float4 gr = qr / (qr + limit * noise * limits[2 * i + 17] + 1e-14f); \
                     b.l[i] *= gl; \
                     b.r[i] *= gr; \
-                    energy += dot(gl * gl, vload4(2 * i, table + table_start)) + dot(gr * gr, vload4(2 * i + 1, table + table_start)); \
+                    energy += dot(gl * gl, limits[2 * i]) + dot(gr * gr, limits[2 * i + 1]); \
                     if (i == 0) \
-                        energy += (1.0f - gl.x * gl.x) * table[table_start]; \
+                        energy += (1.0f - gl.x * gl.x) * limits[0].x; \
                 }
                 ALL_ROWS(WIENER)
             }
@@ -163,14 +179,14 @@ void detail_dct(read_only image2d_t input, read_only image2d_t variance, read_on
 #define THRESHOLD(i) \
                 { \
                     const float4 gl = select((float4)(0.0f), (float4)(1.0f), \
-                        b.l[i] * b.l[i] > limit * noise * vload4(2 * i + 16, table + table_start)); \
+                        b.l[i] * b.l[i] > limit * noise * limits[2 * i + 16]); \
                     const float4 gr = select((float4)(0.0f), (float4)(1.0f), \
-                        b.r[i] * b.r[i] > limit * noise * vload4(2 * i + 17, table + table_start)); \
+                        b.r[i] * b.r[i] > limit * noise * limits[2 * i + 17]); \
                     b.l[i] *= gl; \
                     b.r[i] *= gr; \
-                    energy += dot(gl, vload4(2 * i, table + table_start)) + dot(gr, vload4(2 * i + 1, table + table_start)); \
+                    energy += dot(gl, limits[2 * i]) + dot(gr, limits[2 * i + 1]); \
                     if (i == 0) \
-                        energy += (1.0f - gl.x) * table[table_start]; \
+                        energy += (1.0f - gl.x) * limits[0].x; \
                 }
                 ALL_ROWS(THRESHOLD)
             }
@@ -188,22 +204,14 @@ void detail_dct(read_only image2d_t input, read_only image2d_t variance, read_on
                 const int at = (row * STEP + i) * SIDE + column * STEP; \
                 const float4 wl = weight * window[i] * window_l, wr = weight * window[i] * window_r; \
                 const float4 vl = b.l[i] * wl, vr = b.r[i] * wr; \
-                sum[at] += vl.x; \
-                sum[at + 1] += vl.y; \
-                sum[at + 2] += vl.z; \
-                sum[at + 3] += vl.w; \
-                sum[at + 4] += vr.x; \
-                sum[at + 5] += vr.y; \
-                sum[at + 6] += vr.z; \
-                sum[at + 7] += vr.w; \
-                weights[at] += wl.x; \
-                weights[at + 1] += wl.y; \
-                weights[at + 2] += wl.z; \
-                weights[at + 3] += wl.w; \
-                weights[at + 4] += wr.x; \
-                weights[at + 5] += wr.y; \
-                weights[at + 6] += wr.z; \
-                weights[at + 7] += wr.w; \
+                sums[at + 0] += (float2)(vl.x, wl.x); \
+                sums[at + 1] += (float2)(vl.y, wl.y); \
+                sums[at + 2] += (float2)(vl.z, wl.z); \
+                sums[at + 3] += (float2)(vl.w, wl.w); \
+                sums[at + 4] += (float2)(vr.x, wr.x); \
+                sums[at + 5] += (float2)(vr.y, wr.y); \
+                sums[at + 6] += (float2)(vr.z, wr.z); \
+                sums[at + 7] += (float2)(vr.w, wr.w); \
             }
             ALL_ROWS(ADD)
         }
@@ -217,6 +225,6 @@ void detail_dct(read_only image2d_t input, read_only image2d_t variance, read_on
         const int2 target = origin - FIRST + place;
         const int at = (place.y - FIRST) * SIDE + place.x - FIRST;
         if (target.x < size.x && target.y < size.y)
-            write_imagef(output, target, sum[at] / weights[at]);
+            write_imagef(output, target, (float4)(sums[at].x / sums[at].y, with_pilot ? 0.0f : PIXEL(input, target.x, target.y), 0.0f, 0.0f));
     }
 }
