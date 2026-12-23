@@ -40,12 +40,19 @@ set(SRCS
 add_library(${PROJECT_NAME} ${PUBLIC_HDRS} ${SRCS})
 set (PROGRAMS 
     src/kernels/convolv.cl
+    src/kernels/spirv/convolv.spv
     src/kernels/kernel_convert.cl
+    src/kernels/spirv/kernel_convert.spv
     src/kernels/demosaic_dfpd.cl #directional filtering posterior decision
+    src/kernels/spirv/demosaic_dfpd.spv
     src/kernels/linearize.cl
+    src/kernels/spirv/linearize.spv
     src/kernels/kernel_histogram.cl
+    src/kernels/spirv/kernel_histogram.spv
     src/kernels/hsv_map_correct.cl
+    src/kernels/spirv/hsv_map_correct.spv
     src/kernels/tone_mapping.cl
+    src/kernels/spirv/tone_mapping.spv
 )
 # Kernels are embedded into the library by default, so installed/copied binaries work anywhere.
 # Turn CVLIGHT_EMBED_PROGRAM_FILES off (development only) to load the kernels from the source tree at
