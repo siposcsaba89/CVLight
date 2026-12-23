@@ -226,3 +226,23 @@ void histogram_image_rgba_unorm8(image2d_t img, int num_pixels_per_workitem, glo
         } while (j > 0);
     }
 }
+
+// Adds the number of pixels with at least one channel at its highest value.
+kernel
+void count_clipped(read_only image2d_t img, int num_pixels_per_workitem, global uint * count)
+{
+    const int width = get_image_width(img);
+    const int y = get_global_id(1);
+    if (y >= get_image_height(img))
+        return;
+
+    int clipped = 0;
+    const int first = (int)get_global_id(0) * num_pixels_per_workitem;
+    for (int x = first; x < min(first + num_pixels_per_workitem, width); ++x)
+    {
+        const float4 clr = read_imagef(img, (int2)(x, y));
+        clipped += max(clr.x, max(clr.y, clr.z)) >= 1.0f ? 1 : 0;
+    }
+    if (clipped > 0)
+        atomic_add(count, (uint)clipped);
+}

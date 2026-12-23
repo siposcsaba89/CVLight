@@ -36,7 +36,7 @@ int main()
     vector<uint8_t> img_data(w * h * chc, 1);
     vector<float> k_data(9, 1.0f);
 
-    napalm::Context * ctx = napalm::createContext("OpenCL", 1, 0, 3);
+    napalm::Context * ctx = napalm::createContext("OpenCL");
     napalm::Buffer * kenel = ctx->createBuffer(3 * 3 * sizeof(float),
         napalm::MEM_FLAG_READ_WRITE | napalm::MEM_FLAG_COPY_HOST_PTR, k_data.data());
     //Buffer version

@@ -33,7 +33,8 @@ namespace cvl
         float black,
         float min_black,
         const napalm::Img * d_look_table,
-        int32_t device_queue_id)
+        int32_t device_queue_id,
+        int32_t first_row)
     {
         int32_t w = hsv_corrected_linear_RGB->img_size.x;
         int32_t h = hsv_corrected_linear_RGB->img_size.y;
@@ -50,6 +51,7 @@ namespace cvl
                 hsv_corrected_linear_RGB,
                 d_RGB_cam,
                 d_T_Sensor_Preview,
+                first_row,
                 d_hue_sat_map_corr,
                 white,
                 black,
@@ -66,6 +68,7 @@ namespace cvl
                 hsv_corrected_linear_RGB,
                 d_RGB_cam,
                 d_T_Sensor_Preview,
+                first_row,
                 white,
                 black,
                 min_black,
@@ -81,6 +84,7 @@ namespace cvl
                 hsv_corrected_linear_RGB,
                 d_RGB_cam,
                 d_T_Sensor_Preview,
+                first_row,
                 d_hue_sat_map_corr,
                 white,
                 black,
@@ -96,6 +100,7 @@ namespace cvl
                 hsv_corrected_linear_RGB,
                 d_RGB_cam,
                 d_T_Sensor_Preview,
+                first_row,
                 white,
                 black,
                 min_black);

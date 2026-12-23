@@ -73,6 +73,22 @@ namespace cvl
                 m_private->m_d_histogram.get());
         }
     }
+
+    void Histogram::countClipped(const napalm::Img * d_input_img, napalm::Buffer * d_count, int32_t device_queue_id)
+    {
+        int32_t num_pixel_per_thread = 16;
+        auto block_size = napalm::ImgRegion(16, 16);
+        auto block_num = napalm::ImgRegion(d_input_img->img_size.x, d_input_img->img_size.y)
+            .getBlocks(num_pixel_per_thread).getBlocks(block_size);
+        m_private->histogram_kernel("count_clipped")(
+            device_queue_id,
+            block_num,
+            block_size,
+            d_input_img,
+            num_pixel_per_thread,
+            d_count);
+    }
+
     napalm::Buffer * Histogram::getHistogram()
     {
         return m_private->m_d_histogram.get();

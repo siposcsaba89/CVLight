@@ -23,7 +23,8 @@ namespace cvl
             float black,
             float min_black,
             const napalm::Img * d_look_table,
-            int32_t device_queue_id = 0);
+            int32_t device_queue_id = 0,
+            int32_t first_row = 0); /// row of the whole output where the output image starts
 
 
     private:

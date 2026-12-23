@@ -189,6 +189,7 @@ void hue_sat_correction_kernel(
     //camera linear rgb to adobe pro rgb matrix
     global const float * T_RGB_cam,
     global const float * d_T_Sensor_Preview,
+    int first_row, //of the output, img_out holds only a strip of it
     //hue sat map params
     read_only image3d_t hue_sat_map,
     //exposure curve params
@@ -200,7 +201,7 @@ void hue_sat_correction_kernel(
 {
     int i = get_global_id(0);
     int j = get_global_id(1);
-    float2 xy = convertToPreview(d_T_Sensor_Preview, i, j);
+    float2 xy = convertToPreview(d_T_Sensor_Preview, i, j + first_row);
     const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
         CLK_ADDRESS_CLAMP_TO_EDGE |
         CLK_FILTER_LINEAR;
@@ -237,6 +238,7 @@ void hue_sat_map_lt_kernel(
     //camera linear rgb to adobe pro rgb matrix
     global const float * T_RGB_cam,
     global const float * d_T_Sensor_Preview,
+    int first_row, //of the output, img_out holds only a strip of it
     //exposure curve params
     float white,
     float black,
@@ -246,7 +248,7 @@ void hue_sat_map_lt_kernel(
 {
     int i = get_global_id(0);
     int j = get_global_id(1);
-    float2 xy = convertToPreview(d_T_Sensor_Preview, i, j);
+    float2 xy = convertToPreview(d_T_Sensor_Preview, i, j + first_row);
     const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
         CLK_ADDRESS_CLAMP_TO_EDGE |
         CLK_FILTER_LINEAR;
@@ -281,6 +283,7 @@ void hue_sat_map_kernel(
     //camera linear rgb to adobe pro rgb matrix
     global const float * T_RGB_cam,
     global const float * d_T_Sensor_Preview,
+    int first_row, //of the output, img_out holds only a strip of it
     //hue sat map params
     read_only image3d_t hue_sat_map,
     //exposure curve params
@@ -290,7 +293,7 @@ void hue_sat_map_kernel(
 {
     int i = get_global_id(0);
     int j = get_global_id(1);
-    float2 xy = convertToPreview(d_T_Sensor_Preview, i, j);
+    float2 xy = convertToPreview(d_T_Sensor_Preview, i, j + first_row);
     const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
         CLK_ADDRESS_CLAMP_TO_EDGE |
         CLK_FILTER_LINEAR;
@@ -325,6 +328,7 @@ void rgb_exposure_ramp_kernel(
     //camera linear rgb to adobe pro rgb matrix
     global const float * T_RGB_cam,
     global const float * d_T_Sensor_Preview,
+    int first_row, //of the output, img_out holds only a strip of it
     //exposure curve params
     float white,
     float black,
@@ -333,7 +337,7 @@ void rgb_exposure_ramp_kernel(
 {
     int i = get_global_id(0);
     int j = get_global_id(1);
-    float2 xy = convertToPreview(d_T_Sensor_Preview, i, j);
+    float2 xy = convertToPreview(d_T_Sensor_Preview, i, j + first_row);
     const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
         CLK_ADDRESS_CLAMP_TO_EDGE |
         CLK_FILTER_LINEAR;
