@@ -36,6 +36,7 @@ inline float4 rgb2hsv(const float4 rgb)
 inline float4 hsv2rgb(float4 hsv2)
 {
     float4 rgb;
+    rgb.w = 1.0f;
     if (hsv2.y > 0.0f)
     {
 
@@ -226,7 +227,6 @@ void hue_sat_correction_kernel(
     
         //look table
         rgb = hue_sat_correction(look_table, rgb);
-        rgb.w = 1.0f;
         write_imagef(img_out, (int2)(i, j), clamp(rgb, 0.0f, 1.0f));
     }
 }
