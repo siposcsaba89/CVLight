@@ -30,58 +30,6 @@ float exposureTone(float x, float exposure)
     }
 }
 
-kernel
-void tone_mapping_kernel_sRGB(
-    read_only image2d_t img,
-    write_only image2d_t img_out,
-    //tone mapping
-    float exposure_tone,
-    read_only image1d_t tone_mapping_table,
-    //final image
-    global const float * T_Final_RGB
-    )
-{
-    int i = get_global_id(0);
-    int j = get_global_id(1);
-
-    int2 img_dim = get_image_dim(img_out);
-    if (i < img_dim.x && j < img_dim.y)
-    {
-        float4 rgb = read_imagef(img, (int2)(i, j));
-        //tone mapping
-        const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
-            CLK_ADDRESS_CLAMP_TO_EDGE |
-            CLK_FILTER_LINEAR;
-        int table_size = get_image_width(tone_mapping_table);
-        rgb.x = exposureTone(rgb.x, exposure_tone);
-        rgb.x = read_imagef(tone_mapping_table, samplerA, rgb.x * (table_size - 1.0f) + 0.5f).x;
-        rgb.y = exposureTone(rgb.y, exposure_tone);
-        rgb.y = read_imagef(tone_mapping_table, samplerA, rgb.y * (table_size - 1.0f) + 0.5f).x;
-        rgb.z = exposureTone(rgb.z, exposure_tone);
-        rgb.z = read_imagef(tone_mapping_table, samplerA, rgb.z * (table_size - 1.0f) + 0.5f).x;
-
-
-        //final conversion
-        rgb = (float4)(
-            clamp(T_Final_RGB[0] * rgb.x + T_Final_RGB[1] * rgb.y + T_Final_RGB[2] * rgb.z, 0.0f, 1.0f),
-            clamp(T_Final_RGB[3] * rgb.x + T_Final_RGB[4] * rgb.y + T_Final_RGB[5] * rgb.z, 0.0f, 1.0f),
-            clamp(T_Final_RGB[6] * rgb.x + T_Final_RGB[7] * rgb.y + T_Final_RGB[8] * rgb.z, 0.0f, 1.0f),
-            1.0f);
-
-        //apply srgb gamma
-        write_imagef(img_out,
-            (int2)(i, j),
-            (float4)(
-                GammaCompress_sRGB(rgb.x),
-                GammaCompress_sRGB(rgb.y),
-                GammaCompress_sRGB(rgb.z),
-                1.0f));
-    }
-    
-}
-
-#define SATURATION_KNOTS 6
-
 inline float sampleTable(read_only image1d_t table, float x)
 {
     const sampler_t linear_sampler = CLK_NORMALIZED_COORDS_FALSE |
@@ -89,6 +37,61 @@ inline float sampleTable(read_only image1d_t table, float x)
         CLK_FILTER_LINEAR;
     return read_imagef(table, linear_sampler, x * (get_image_width(table) - 1.0f) + 0.5f).x;
 }
+
+// a real function call with a buffer needs variable pointers in Vulkan
+__attribute__((always_inline))
+inline float4 standardTone(float4 rgb, float exposure, read_only image1d_t tone_curve,
+    global const float * T_Final_RGB)
+{
+    rgb.x = sampleTable(tone_curve, exposureTone(rgb.x, exposure));
+    rgb.y = sampleTable(tone_curve, exposureTone(rgb.y, exposure));
+    rgb.z = sampleTable(tone_curve, exposureTone(rgb.z, exposure));
+    return (float4)(
+        GammaCompress_sRGB(clamp(T_Final_RGB[0] * rgb.x + T_Final_RGB[1] * rgb.y + T_Final_RGB[2] * rgb.z, 0.0f, 1.0f)),
+        GammaCompress_sRGB(clamp(T_Final_RGB[3] * rgb.x + T_Final_RGB[4] * rgb.y + T_Final_RGB[5] * rgb.z, 0.0f, 1.0f)),
+        GammaCompress_sRGB(clamp(T_Final_RGB[6] * rgb.x + T_Final_RGB[7] * rgb.y + T_Final_RGB[8] * rgb.z, 0.0f, 1.0f)),
+        1.0f);
+}
+
+kernel
+void tone_mapping_kernel_sRGB(
+    read_only image2d_t img,
+    write_only image2d_t img_out,
+    float exposure,
+    read_only image1d_t tone_curve,
+    global const float * T_Final_RGB
+    )
+{
+    const int2 position = (int2)(get_global_id(0), get_global_id(1));
+    const int2 size = get_image_dim(img_out);
+    if (position.x < size.x && position.y < size.y)
+        write_imagef(img_out, position, standardTone(read_imagef(img, position), exposure, tone_curve, T_Final_RGB));
+}
+
+kernel
+void tone_mapping_user_curve_kernel_sRGB(
+    read_only image2d_t img,
+    write_only image2d_t img_out,
+    float exposure,
+    read_only image1d_t tone_curve,
+    read_only image1d_t user_curve,
+    global const float * T_Final_RGB
+    )
+{
+    const int2 position = (int2)(get_global_id(0), get_global_id(1));
+    const int2 size = get_image_dim(img_out);
+    if (position.x < size.x && position.y < size.y)
+    {
+        const float4 rgb = standardTone(read_imagef(img, position), exposure, tone_curve, T_Final_RGB);
+        write_imagef(img_out, position, (float4)(
+            sampleTable(user_curve, rgb.x),
+            sampleTable(user_curve, rgb.y),
+            sampleTable(user_curve, rgb.z),
+            1.0f));
+    }
+}
+
+#define SATURATION_KNOTS 6
 
 // stage: luma weights [3], chroma matrix [4], saturation knots [6], saturation gains [6]
 kernel

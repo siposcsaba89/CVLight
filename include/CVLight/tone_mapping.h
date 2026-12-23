@@ -12,13 +12,13 @@ namespace cvl
         ToneMapping(const ToneMapping &) = delete;
         ToneMapping & operator =(const ToneMapping &) = delete;
         ~ToneMapping();
-        /// do tone mapping correction
+        /// do tone mapping correction; the user curve is applied to the display values and can be null
         void operator()(
             const napalm::Img * pro_photo_RGB, /// pro photo hsv corrected RGB
             napalm::Img * sRGB_out, /// sRGB output
             float tone_exposure,
-            napalm::Img * d_tone_mapping_table,
-            //int32_t tone_mapping_table_size,
+            const napalm::Img * d_tone_mapping_table,
+            const napalm::Img * d_user_curve,
             //final rgb params
             napalm::Buffer * d_Final_RGB,
             int32_t device_queue_id = 0);
