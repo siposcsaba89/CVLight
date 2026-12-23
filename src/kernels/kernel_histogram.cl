@@ -227,7 +227,8 @@ void histogram_image_rgba_unorm8(image2d_t img, int num_pixels_per_workitem, glo
     }
 }
 
-// Adds the number of pixels with at least one channel at its highest value.
+// Adds the number of pixels with at least one channel that an 8-bit image shows as 255 when it is rounded. White can be
+// a little less than 1 after the sRGB gamma.
 kernel
 void count_clipped(read_only image2d_t img, int num_pixels_per_workitem, global uint * count)
 {
@@ -241,7 +242,7 @@ void count_clipped(read_only image2d_t img, int num_pixels_per_workitem, global 
     for (int x = first; x < min(first + num_pixels_per_workitem, width); ++x)
     {
         const float4 clr = read_imagef(img, (int2)(x, y));
-        clipped += max(clr.x, max(clr.y, clr.z)) >= 1.0f ? 1 : 0;
+        clipped += max(clr.x, max(clr.y, clr.z)) >= 254.5f / 255.0f ? 1 : 0;
     }
     if (clipped > 0)
         atomic_add(count, (uint)clipped);
