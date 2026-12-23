@@ -33,14 +33,30 @@ namespace cvl
         //final rgb params
         napalm::Buffer * d_Final_RGB,
         bool keeps_hue,
-        int32_t device_queue_id)
+        int32_t device_queue_id,
+        napalm::Buffer * d_light)
     {
         int32_t w = sRGB_out->img_size.x;
         int32_t h = sRGB_out->img_size.y;
         const int loc_size_x = 16;
         const int loc_size_y = 16;
 
-        if (d_user_curve)
+        if (d_light)
+        {
+            m_private->tone_mapping("light_tone_kernel_sRGB")(
+                device_queue_id,
+                napalm::ImgRegion(w, h).getBlocks(loc_size_x, loc_size_y),
+                napalm::ImgRegion(loc_size_x, loc_size_y),
+                pro_photo_RGB,
+                sRGB_out,
+                tone_exposure,
+                d_tone_mapping_table,
+                d_user_curve,
+                d_Final_RGB,
+                int32_t(keeps_hue),
+                d_light);
+        }
+        else if (d_user_curve)
         {
             m_private->tone_mapping("tone_mapping_user_curve_kernel_sRGB")(
                 device_queue_id,
@@ -78,20 +94,36 @@ namespace cvl
         const napalm::Img * d_user_curve,
         napalm::Buffer * d_Final_RGB,
         bool keeps_hue,
-        int32_t device_queue_id)
+        int32_t device_queue_id,
+        napalm::Buffer * d_light)
     {
         const int loc_size = 16;
-        m_private->tone_mapping("camera_look_kernel_sRGB")(
-            device_queue_id,
-            napalm::ImgRegion(sRGB_out->img_size.x, sRGB_out->img_size.y).getBlocks(loc_size, loc_size),
-            napalm::ImgRegion(loc_size, loc_size),
-            pro_photo_RGB,
-            sRGB_out,
-            exposure,
-            d_look_curve,
-            d_look_stage,
-            d_user_curve,
-            d_Final_RGB,
-            int32_t(keeps_hue));
+        if (d_light)
+            m_private->tone_mapping("light_look_kernel_sRGB")(
+                device_queue_id,
+                napalm::ImgRegion(sRGB_out->img_size.x, sRGB_out->img_size.y).getBlocks(loc_size, loc_size),
+                napalm::ImgRegion(loc_size, loc_size),
+                pro_photo_RGB,
+                sRGB_out,
+                exposure,
+                d_look_curve,
+                d_look_stage,
+                d_user_curve,
+                d_Final_RGB,
+                int32_t(keeps_hue),
+                d_light);
+        else
+            m_private->tone_mapping("camera_look_kernel_sRGB")(
+                device_queue_id,
+                napalm::ImgRegion(sRGB_out->img_size.x, sRGB_out->img_size.y).getBlocks(loc_size, loc_size),
+                napalm::ImgRegion(loc_size, loc_size),
+                pro_photo_RGB,
+                sRGB_out,
+                exposure,
+                d_look_curve,
+                d_look_stage,
+                d_user_curve,
+                d_Final_RGB,
+                int32_t(keeps_hue));
     }
 }

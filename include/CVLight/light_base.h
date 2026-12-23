@@ -1,0 +1,29 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <napalm/napalm.h>
+
+namespace cvl
+{
+    /// The smooth brightness of the area around each place of a photo, for highlights and shadows. HSVCorrection reads it.
+    class LightBase
+    {
+    public:
+        explicit LightBase(napalm::Context & ctx);
+        ~LightBase();
+        LightBase(const LightBase &) = delete;
+        LightBase & operator=(const LightBase &) = delete;
+
+        /// How many pixels of the photo one cell of the result is wide and high.
+        static int32_t cellSize(const napalm::ImgRegion & photo);
+        /// The scales make white 1 in each channel of the photo. Brighter values are clipped to the limit.
+        std::unique_ptr<napalm::Img> calculate(const napalm::Img & photo, const std::array<float, 3> & scales, float limit);
+        /// Shares of the channels in the brightness.
+        static constexpr std::array<float, 3> WEIGHTS{0.25f, 0.5f, 0.25f};
+    private:
+        class Private;
+        std::unique_ptr<Private> m_private;
+    };
+}

@@ -28,7 +28,12 @@ namespace cvl
             float min_black,
             const napalm::Img * d_look_table,
             int32_t device_queue_id = 0,
-            int32_t first_row = 0); /// row of the whole output where the output image starts
+            int32_t first_row = 0, /// row of the whole output where the output image starts
+            float headroom = 1.0f, /// how far above white the output can be
+            /// From LightBase, with its numbers, see readBase(). The brightness around each pixel is then the last channel of
+            /// the output, otherwise 1.
+            const napalm::Img * light_base = nullptr,
+            napalm::Buffer * d_base = nullptr);
         /// Averages 2 x 2 pixels after clipping them to white. An odd last row or column is repeated.
         void halfSize(
             const napalm::Img * cam_linear_RGB,

@@ -151,7 +151,8 @@ inline float4 hue_sat_correction(
     return hsv2rgb(hsv);
 }
 
-inline float exposureRamp(float x, const float white, const float black, const float min_black)
+// The headroom is how far above white the result can be, 1 is white.
+inline float exposureRamp(float x, const float white, const float black, const float min_black, const float headroom)
 {
     float slope = 1.0f / (white - black);
     const float max_curve_x = 0.5f;
@@ -166,7 +167,7 @@ inline float exposureRamp(float x, const float white, const float black, const f
         return 0.0f;
 
     if (x >= black + radius)
-        return min((x - black) * slope, 1.0f);
+        return min((x - black) * slope, headroom);
 
     float y = x - (black - radius);
 
@@ -429,20 +430,50 @@ inline float4 readWithoutPurple(
     return (float4)(mix(colour, repaired, share) * white, rgb.w);
 }
 
-// Never darker, so blown-out areas stay white.
+// light_base holds two numbers for each place of the photo, from which the smooth brightness of the area around is
+// calculated, see light_base.cl. The numbers for it: 1 when it is used or 0, its size per pixel of the photo, the weights
+// of red, green and blue, and the factor to the brightness before the exposure.
+#define BASE_SCALE 1
+#define BASE_WEIGHTS 2
+#define BASE_BRIGHTNESS 5
+__attribute__((always_inline))
+inline float readBase(read_only image2d_t light_base, const global float * base, const float2 place, const float3 rgb)
+{
+    const sampler_t samplerN = CLK_NORMALIZED_COORDS_FALSE |
+        CLK_ADDRESS_CLAMP_TO_EDGE |
+        CLK_FILTER_NEAREST;
+    const float2 cell = place * base[BASE_SCALE] - 0.5f;
+    const float2 first = floor(cell);
+    const float2 share = cell - first;
+    const int2 corner = convert_int2(first);
+    const float2 line = mix(
+        mix(read_imagef(light_base, samplerN, corner).xy, read_imagef(light_base, samplerN, corner + (int2)(1, 0)).xy, share.x),
+        mix(read_imagef(light_base, samplerN, corner + (int2)(0, 1)).xy, read_imagef(light_base, samplerN, corner + (int2)(1, 1)).xy, share.x),
+        share.y);
+    const float root = max(line.x * sqrt(max(dot(rgb, vload3(0, base + BASE_WEIGHTS)), 0.0f)) + line.y, 0.0f);
+    return root * root * base[BASE_BRIGHTNESS];
+}
+
+// Never darker, so blown-out areas stay white. The last number is the brightness of the area around, or 1.
 __attribute__((always_inline))
 inline float4 readCorrected(
     read_only image2d_t img,
     const global float * camera_white,
     const global float * T,
+    read_only image2d_t light_base,
+    const global float * base,
     int x, int y)
 {
     float4 rgb = readWithoutPurple(img, camera_white, T, x, y);
+    rgb.w = base[0] == 0.0f ? 1.0f : readBase(light_base, base, placeOfGreen(T, x, y), rgb.xyz);
     if (T[IS_BRIGHTENED] != 0.0f)
     {
         const global float * vignetting = T + LENS + 3 + SCALE_TERMS + 3 + 2 * (SCALE_TERMS + 2);
         const float distance = length(placeOfGreen(T, x, y) - (float2)(vignetting[0], vignetting[1])) * vignetting[2];
-        rgb.xyz *= max(1.0f / (1.0f + radialChange(vignetting + 3, distance)), 1.0f);
+        const float gain = max(1.0f / (1.0f + radialChange(vignetting + 3, distance)), 1.0f);
+        rgb.xyz *= gain;
+        if (base[0] != 0.0f)
+            rgb.w *= gain;
     }
     return rgb;
 }
@@ -487,6 +518,9 @@ void hue_sat_correction_kernel(
     global const float * camera_white,
     global const float * d_T_Sensor_Preview,
     int first_row, //of the output, img_out holds only a strip of it
+    read_only image2d_t light_base, //with its numbers, see readBase
+    global const float * base,
+    float headroom, //how far above white the output can be
     //hue sat map params
     read_only image3d_t hue_sat_map,
     //exposure curve params
@@ -502,20 +536,22 @@ void hue_sat_correction_kernel(
     int2 img_dim = get_image_dim(img_out);
     if (i < img_dim.x && j < img_dim.y)
     {
-        float4 rgb = readCorrected(img, camera_white, d_T_Sensor_Preview, i, j + first_row);
+        float4 rgb = readCorrected(img, camera_white, d_T_Sensor_Preview, light_base, base, i, j + first_row);
+        const float around = base[0] == 0.0f ? 1.0f : exposureRamp(rgb.w, white, black, min_black, headroom);
         rgb = toProPhoto(T_RGB_cam, camera_white, rgb);
 
         //hue sat correction
         rgb = hue_sat_correction(hue_sat_map, rgb);
 
         //exposure curv
-        rgb.x = exposureRamp(rgb.x, white, black, min_black);
-        rgb.y = exposureRamp(rgb.y, white, black, min_black);
-        rgb.z = exposureRamp(rgb.z, white, black, min_black);
+        rgb.x = exposureRamp(rgb.x, white, black, min_black, headroom);
+        rgb.y = exposureRamp(rgb.y, white, black, min_black, headroom);
+        rgb.z = exposureRamp(rgb.z, white, black, min_black, headroom);
     
         //look table
-        rgb = hue_sat_correction(look_table, rgb);
-        write_imagef(img_out, (int2)(i, j), clamp(rgb, 0.0f, 1.0f));
+        const float brighter = max(max(rgb.x, max(rgb.y, rgb.z)), 1.0f);
+        rgb = hue_sat_correction(look_table, rgb / brighter) * brighter;
+        write_imagef(img_out, (int2)(i, j), (float4)(clamp(rgb.xyz, 0.0f, headroom), around));
     }
 }
 
@@ -528,6 +564,9 @@ void hue_sat_map_lt_kernel(
     global const float * camera_white,
     global const float * d_T_Sensor_Preview,
     int first_row, //of the output, img_out holds only a strip of it
+    read_only image2d_t light_base, //with its numbers, see readBase
+    global const float * base,
+    float headroom, //how far above white the output can be
     //exposure curve params
     float white,
     float black,
@@ -541,19 +580,21 @@ void hue_sat_map_lt_kernel(
     int2 img_dim = get_image_dim(img_out);
     if (i < img_dim.x && j < img_dim.y)
     {
-        float4 rgb = readCorrected(img, camera_white, d_T_Sensor_Preview, i, j + first_row);
+        float4 rgb = readCorrected(img, camera_white, d_T_Sensor_Preview, light_base, base, i, j + first_row);
+        const float around = base[0] == 0.0f ? 1.0f : exposureRamp(rgb.w, white, black, min_black, headroom);
 
         rgb = toProPhoto(T_RGB_cam, camera_white, rgb);
 
         //exposure curv
-        rgb.x = exposureRamp(rgb.x, white, black, min_black);
-        rgb.y = exposureRamp(rgb.y, white, black, min_black);
-        rgb.z = exposureRamp(rgb.z, white, black, min_black);
+        rgb.x = exposureRamp(rgb.x, white, black, min_black, headroom);
+        rgb.y = exposureRamp(rgb.y, white, black, min_black, headroom);
+        rgb.z = exposureRamp(rgb.z, white, black, min_black, headroom);
 
         //look table
-        rgb = hue_sat_correction(look_table, rgb);
+        const float brighter = max(max(rgb.x, max(rgb.y, rgb.z)), 1.0f);
+        rgb = hue_sat_correction(look_table, rgb / brighter) * brighter;
 
-        write_imagef(img_out, (int2)(i, j), clamp(rgb, 0.0f, 1.0f));
+        write_imagef(img_out, (int2)(i, j), (float4)(clamp(rgb.xyz, 0.0f, headroom), around));
     }
 }
 
@@ -566,6 +607,9 @@ void hue_sat_map_kernel(
     global const float * camera_white,
     global const float * d_T_Sensor_Preview,
     int first_row, //of the output, img_out holds only a strip of it
+    read_only image2d_t light_base, //with its numbers, see readBase
+    global const float * base,
+    float headroom, //how far above white the output can be
     //hue sat map params
     read_only image3d_t hue_sat_map,
     //exposure curve params
@@ -579,18 +623,19 @@ void hue_sat_map_kernel(
     int2 img_dim = get_image_dim(img_out);
     if (i < img_dim.x && j < img_dim.y)
     {
-        float4 rgb = readCorrected(img, camera_white, d_T_Sensor_Preview, i, j + first_row);
+        float4 rgb = readCorrected(img, camera_white, d_T_Sensor_Preview, light_base, base, i, j + first_row);
+        const float around = base[0] == 0.0f ? 1.0f : exposureRamp(rgb.w, white, black, min_black, headroom);
         rgb = toProPhoto(T_RGB_cam, camera_white, rgb);
     
         //hue sat correction
         rgb = hue_sat_correction(hue_sat_map, rgb);
     
         //exposure curv
-        rgb.x = exposureRamp(rgb.x, white, black, min_black);
-        rgb.y = exposureRamp(rgb.y, white, black, min_black);
-        rgb.z = exposureRamp(rgb.z, white, black, min_black);
+        rgb.x = exposureRamp(rgb.x, white, black, min_black, headroom);
+        rgb.y = exposureRamp(rgb.y, white, black, min_black, headroom);
+        rgb.z = exposureRamp(rgb.z, white, black, min_black, headroom);
     
-        write_imagef(img_out, (int2)(i, j), clamp(rgb, 0.0f, 1.0f));
+        write_imagef(img_out, (int2)(i, j), (float4)(clamp(rgb.xyz, 0.0f, headroom), around));
     }
 
 }
@@ -604,6 +649,9 @@ void rgb_exposure_ramp_kernel(
     global const float * camera_white,
     global const float * d_T_Sensor_Preview,
     int first_row, //of the output, img_out holds only a strip of it
+    read_only image2d_t light_base, //with its numbers, see readBase
+    global const float * base,
+    float headroom, //how far above white the output can be
     //exposure curve params
     float white,
     float black,
@@ -616,16 +664,17 @@ void rgb_exposure_ramp_kernel(
     int2 img_dim = get_image_dim(img_out);
     if (i < img_dim.x && j < img_dim.y)
     {
-        float4 rgb = readCorrected(img, camera_white, d_T_Sensor_Preview, i, j + first_row);
+        float4 rgb = readCorrected(img, camera_white, d_T_Sensor_Preview, light_base, base, i, j + first_row);
+        const float around = base[0] == 0.0f ? 1.0f : exposureRamp(rgb.w, white, black, min_black, headroom);
 
         rgb = toProPhoto(T_RGB_cam, camera_white, rgb);
 
         //exposure curv
-        rgb.x = exposureRamp(rgb.x, white, black, min_black);
-        rgb.y = exposureRamp(rgb.y, white, black, min_black);
-        rgb.z = exposureRamp(rgb.z, white, black, min_black);
+        rgb.x = exposureRamp(rgb.x, white, black, min_black, headroom);
+        rgb.y = exposureRamp(rgb.y, white, black, min_black, headroom);
+        rgb.z = exposureRamp(rgb.z, white, black, min_black, headroom);
 
-        write_imagef(img_out, (int2)(i, j), clamp(rgb, 0.0f, 1.0f));
+        write_imagef(img_out, (int2)(i, j), (float4)(clamp(rgb.xyz, 0.0f, headroom), around));
     }
     
 }

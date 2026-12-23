@@ -24,6 +24,7 @@ set(PUBLIC_HDRS
     include/CVLight/convert.h
     include/CVLight/detail.h
     include/CVLight/highlights.h
+    include/CVLight/light_base.h
     include/CVLight/rgb_linearize.h
     include/CVLight/hue_sat_map_correction.h
     include/CVLight/tone_mapping.h
@@ -35,6 +36,7 @@ set(SRCS
     src/convert.cpp
     src/detail.cpp
     src/highlights.cpp
+    src/light_base.cpp
     src/rgb_linearize.cpp
     src/hue_sat_map_correction.cpp
     src/tone_mapping.cpp
@@ -49,6 +51,7 @@ set (PROGRAMS
     src/kernels/spirv/detail.spv
     src/kernels/spirv/detail_dct.spv
     src/kernels/spirv/highlights.spv
+    src/kernels/spirv/light_base.spv
     src/kernels/spirv/linearize.spv
     src/kernels/spirv/kernel_histogram.spv
     src/kernels/spirv/hsv_map_correct.spv

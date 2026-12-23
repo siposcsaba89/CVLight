@@ -1,4 +1,5 @@
 #include "CVLight/hue_sat_map_correction.h"
+#include <array>
 #include <napalm/gen/programs/hsv_map_correct.h>
 
 namespace cvl
@@ -7,10 +8,18 @@ namespace cvl
     {
     public:
         Private(napalm::Context & ctx):
-            hsv_correctin(*napalm::ProgramStore::create(&ctx))
+            hsv_correctin(*napalm::ProgramStore::create(&ctx)),
+            no_base(ctx.createImg(napalm::ImgFormat(napalm::IMG_CHANNEL_FORMAT_RGBA, napalm::DATA_TYPE_FLOAT), napalm::ImgRegion(1, 1))),
+            no_base_numbers(ctx.createBuffer(BASE_NUMBERS * sizeof(float), napalm::MEM_FLAG_READ_ONLY))
         {
+            const std::array<float, BASE_NUMBERS> zeros{};
+            no_base->write(zeros.data());
+            no_base_numbers->write(zeros.data());
         }
+        static constexpr size_t BASE_NUMBERS = 6;
         napalm::gen::hsv_map_correct hsv_correctin;
+        std::unique_ptr<napalm::Img> no_base; /// a kernel needs an image also when it does not read it
+        std::unique_ptr<napalm::Buffer> no_base_numbers;
     };
 
     HSVCorrection::HSVCorrection(napalm::Context & ctx) :
@@ -35,8 +44,16 @@ namespace cvl
         float min_black,
         const napalm::Img * d_look_table,
         int32_t device_queue_id,
-        int32_t first_row)
+        int32_t first_row,
+        float headroom,
+        const napalm::Img * light_base,
+        napalm::Buffer * d_base)
     {
+        if (!light_base)
+        {
+            light_base = m_private->no_base.get();
+            d_base = m_private->no_base_numbers.get();
+        }
         int32_t w = hsv_corrected_linear_RGB->img_size.x;
         int32_t h = hsv_corrected_linear_RGB->img_size.y;
         const int loc_size_x = 16;
@@ -54,6 +71,9 @@ namespace cvl
                 d_camera_white,
                 d_T_Sensor_Preview,
                 first_row,
+                light_base,
+                d_base,
+                headroom,
                 d_hue_sat_map_corr,
                 white,
                 black,
@@ -72,6 +92,9 @@ namespace cvl
                 d_camera_white,
                 d_T_Sensor_Preview,
                 first_row,
+                light_base,
+                d_base,
+                headroom,
                 white,
                 black,
                 min_black,
@@ -89,6 +112,9 @@ namespace cvl
                 d_camera_white,
                 d_T_Sensor_Preview,
                 first_row,
+                light_base,
+                d_base,
+                headroom,
                 d_hue_sat_map_corr,
                 white,
                 black,
@@ -106,6 +132,9 @@ namespace cvl
                 d_camera_white,
                 d_T_Sensor_Preview,
                 first_row,
+                light_base,
+                d_base,
+                headroom,
                 white,
                 black,
                 min_black);
