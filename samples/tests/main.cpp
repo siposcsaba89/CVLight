@@ -36,12 +36,12 @@ int main()
     vector<uint8_t> img_data(w * h * chc, 1);
     vector<float> k_data(9, 1.0f);
 
-    napalm::Context * ctx = napalm::createContext("OpenCL");
+    napalm::Context * ctx = napalm::createContext("Vulkan");
     napalm::Buffer * kenel = ctx->createBuffer(3 * 3 * sizeof(float),
-        napalm::MEM_FLAG_READ_WRITE | napalm::MEM_FLAG_COPY_HOST_PTR, k_data.data());
+        napalm::MEM_FLAG_READ_WRITE, k_data.data());
     //Buffer version
     {
-        napalm::Buffer * in = ctx->createBuffer(w * h * chc, napalm::MEM_FLAG_READ_WRITE | napalm::MEM_FLAG_COPY_HOST_PTR,
+        napalm::Buffer * in = ctx->createBuffer(w * h * chc, napalm::MEM_FLAG_READ_WRITE,
             img_data.data());
         napalm::Buffer * out = ctx->createBuffer(w * h * chc);
 
@@ -67,11 +67,11 @@ int main()
     //image version
     {
         napalm::Img * in = ctx->createImg(napalm::ImgFormat(), napalm::ImgRegion(w,h),
-            napalm::MEM_FLAG_READ_WRITE | napalm::MEM_FLAG_COPY_HOST_PTR,
+            napalm::MEM_FLAG_READ_WRITE,
             img_data.data());
         ctx->finish(0);
 
-        napalm::Img * out = ctx->createImg(napalm::ImgFormat(napalm::IMG_CHANNEL_FORMAT_INTENSITY,
+        napalm::Img * out = ctx->createImg(napalm::ImgFormat(napalm::IMG_CHANNEL_FORMAT_R,
             napalm::DATA_TYPE_UNORM_INT8), napalm::ImgRegion(w,h));
         ctx->finish(0);
 

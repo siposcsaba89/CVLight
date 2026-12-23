@@ -49,7 +49,7 @@ namespace cvl
             m_private->m_d_histogram->buff_size < 256 * 3 * sizeof(uint32_t))
         {
             m_private->m_d_histogram.reset(m_ctx.createBuffer(256 * 3 * sizeof(uint32_t),
-                napalm::MEM_FLAG_READ_WRITE | napalm::MEM_FLAG_ALLOC_HOST_PTR));
+                napalm::MEM_FLAG_READ_WRITE));
         }
 
         //if (d_look_table && d_hue_sat_map_corr)
