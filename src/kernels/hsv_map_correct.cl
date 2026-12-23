@@ -194,24 +194,14 @@ inline float4 clipToWhite(const global float * camera_white, float4 rgb)
 }
 
 // The average over the area of an output pixel, which can be turned by any angle. The caller chooses an image in which
-// this area is less than 3 pixels wide. Images that are not made smaller are interpolated.
-inline float4 readPhoto(
+// this area is less than 3 pixels wide.
+inline float4 readArea(
     read_only image2d_t img,
     const global float * camera_white,
-    const global float * T,
-    int x, int y)
+    const float2 centre,
+    const float2 across,
+    const float2 down)
 {
-    const float2 centre = convertToPreview(T, x, y);
-    const float2 across = (float2)(T[0], T[3]);
-    const float2 down = (float2)(T[1], T[4]);
-    if (max(length(across), length(down)) < 1.001f)
-    {
-        const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
-            CLK_ADDRESS_CLAMP_TO_EDGE |
-            CLK_FILTER_LINEAR;
-        return read_imagef(img, samplerA, centre);
-    }
-
     const sampler_t samplerN = CLK_NORMALIZED_COORDS_FALSE |
         CLK_ADDRESS_CLAMP_TO_EDGE |
         CLK_FILTER_NEAREST;
@@ -244,6 +234,108 @@ inline float4 readPhoto(
         }
     }
     return sum / weights;
+}
+
+inline float4 cubicWeights(const float x)
+{
+    return 0.5f * (float4)(
+        x * (x * (2.0f - x) - 1.0f),
+        x * x * (3.0f * x - 5.0f) + 2.0f,
+        x * (x * (4.0f - 3.0f * x) + 1.0f),
+        x * x * (x - 1.0f));
+}
+
+// Catmull-Rom. A place in the middle of a pixel gives this pixel unchanged.
+inline float4 readCubic(read_only image2d_t img, const global float * camera_white, const float2 place)
+{
+    const sampler_t samplerN = CLK_NORMALIZED_COORDS_FALSE |
+        CLK_ADDRESS_CLAMP_TO_EDGE |
+        CLK_FILTER_NEAREST;
+    const float2 corner = floor(place - 0.5f);
+    const float2 share = place - 0.5f - corner;
+    const float4 across = cubicWeights(share.x);
+    const float4 down = cubicWeights(share.y);
+    const int2 first = convert_int2(corner) - 1;
+    float4 sum = 0.0f;
+    for (int j = 0; j < 4; ++j)
+    {
+        const int2 row = first + (int2)(0, j);
+        const float4 line =
+            across.x * clipToWhite(camera_white, read_imagef(img, samplerN, row)) +
+            across.y * clipToWhite(camera_white, read_imagef(img, samplerN, row + (int2)(1, 0))) +
+            across.z * clipToWhite(camera_white, read_imagef(img, samplerN, row + (int2)(2, 0))) +
+            across.w * clipToWhite(camera_white, read_imagef(img, samplerN, row + (int2)(3, 0)));
+        sum += (j == 0 ? down.x : j == 1 ? down.y : j == 2 ? down.z : down.w) * line;
+    }
+    return max(sum, 0.0f);
+}
+
+#define PLACE_SIZE 9
+#define SCALE_TERMS 7
+
+// By how much a scale is above or below 1.
+__attribute__((always_inline))
+inline float radialChange(const global float * terms, const float distance)
+{
+    float sum = 0.0f;
+    for (int i = SCALE_TERMS - 1; i >= 0; --i)
+        sum = sum * distance + terms[i];
+    return sum;
+}
+
+// T: the matrix to the photo, then 1 when the lens is corrected or 0. After it, in pixels of the photo:
+// distortion: centre x and y, 1 / unit, terms
+// fringes: centre x and y, 1 / unit, terms of red, x and y by which all of red is moved, the same for blue
+__attribute__((always_inline))
+inline float4 readPhoto(
+    read_only image2d_t img,
+    const global float * camera_white,
+    const global float * T,
+    int x, int y)
+{
+    const float2 centre = convertToPreview(T, x, y);
+    const float2 across = (float2)(T[0], T[3]);
+    const float2 down = (float2)(T[1], T[4]);
+    const bool is_smaller = max(length(across), length(down)) >= 1.001f;
+    if (T[PLACE_SIZE] != 0.0f)
+    {
+        const global float * distortion = T + PLACE_SIZE + 1;
+        const float2 from_middle = centre - (float2)(distortion[0], distortion[1]);
+        const float change = radialChange(distortion + 3, length(from_middle) * distortion[2]);
+        const float2 green = centre + from_middle * change;
+
+        const global float * fringes = distortion + 3 + SCALE_TERMS;
+        const global float * of_red = fringes + 3;
+        const global float * of_blue = of_red + SCALE_TERMS + 2;
+        const float2 from_centre = green - (float2)(fringes[0], fringes[1]);
+        const float distance = length(from_centre) * fringes[2];
+        const float2 red = green + from_centre * radialChange(of_red, distance) +
+            (float2)(of_red[SCALE_TERMS], of_red[SCALE_TERMS + 1]);
+        const float2 blue = green + from_centre * radialChange(of_blue, distance) +
+            (float2)(of_blue[SCALE_TERMS], of_blue[SCALE_TERMS + 1]);
+        if (is_smaller)
+        {
+            const float2 wide = across * (1.0f + change);
+            const float2 high = down * (1.0f + change);
+            return (float4)(
+                readArea(img, camera_white, red, wide, high).x,
+                readArea(img, camera_white, green, wide, high).y,
+                readArea(img, camera_white, blue, wide, high).z,
+                1.0f);
+        }
+        return (float4)(
+            readCubic(img, camera_white, red).x,
+            readCubic(img, camera_white, green).y,
+            readCubic(img, camera_white, blue).z,
+            1.0f);
+    }
+    if (is_smaller)
+        return readArea(img, camera_white, centre, across, down);
+
+    const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
+        CLK_ADDRESS_CLAMP_TO_EDGE |
+        CLK_FILTER_LINEAR;
+    return read_imagef(img, samplerA, centre);
 }
 
 kernel
