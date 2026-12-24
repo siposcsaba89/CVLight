@@ -40,6 +40,14 @@ namespace cvl
             napalm::Img * smaller, /// half the size, rounded up
             napalm::Buffer * d_camera_white,
             int32_t device_queue_id = 0);
+        /// Only this part of the smaller image, and up to 15 more pixels to the right and below.
+        void halfSize(
+            const napalm::Img * cam_linear_RGB,
+            napalm::Img * smaller,
+            napalm::Buffer * d_camera_white,
+            const napalm::ImgRegion & first,
+            const napalm::ImgRegion & size,
+            int32_t device_queue_id = 0);
 
 
     private:

@@ -482,9 +482,11 @@ kernel
 void half_size_kernel(
     read_only image2d_t img,
     write_only image2d_t img_out,
-    global const float * camera_white)
+    global const float * camera_white,
+    int first_x,
+    int first_y)
 {
-    const int2 position = (int2)(get_global_id(0), get_global_id(1));
+    const int2 position = (int2)(first_x + (int)get_global_id(0), first_y + (int)get_global_id(1));
     const int2 img_dim = get_image_dim(img_out);
     if (position.x >= img_dim.x || position.y >= img_dim.y)
         return;
