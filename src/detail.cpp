@@ -6,6 +6,7 @@
 #include <vector>
 #include <napalm/gen/programs/detail.h>
 #include <napalm/gen/programs/detail_dct.h>
+#include <color/mosaic.h>
 
 namespace cvl
 {
@@ -308,10 +309,13 @@ void Detail::Private::calculateTile(const Part & part, const napalm::Img & linea
 {
     const Region full = images->mosaic->img_size;
     const auto & [first, size] = part;
+    const bool is_xtrans = mosaic.pattern == color::MosaicInfo::PATTERN_XTRANS;
 
     if (highlights)
         highlights->repair(clipped_photo, *images->mosaic, Region(first.x - MARGIN, first.y - MARGIN),
-            {noise.scale, noise.offset, values.hot_pixel_limit});
+            {noise.scale, noise.offset, is_xtrans ? 0.0f : values.hot_pixel_limit});
+    else if (is_xtrans)
+        run("detail_part_of_xtrans", full, linear, *images->mosaic, black, white, first.x - MARGIN, first.y - MARGIN, photo.x, photo.y);
     else
         run("detail_repair", full, linear, *images->mosaic, black, white, first.x - MARGIN, first.y - MARGIN, photo.x, photo.y,
             noise.scale, noise.offset, values.hot_pixel_limit);
@@ -319,7 +323,7 @@ void Detail::Private::calculateTile(const Part & part, const napalm::Img & linea
     const float brightest = highlights ? clipped_photo.brightest : 1.0f;
     DemosaicSettings settings{.brightest = -NOTHING, .lowest = NOTHING, .highest = -NOTHING};
     std::ranges::transform(noise.multipliers, settings.multipliers.begin(), [&](float value) { return value / (strongest * brightest); });
-    demosaic.demosaic(images->mosaic.get(), images->colours.get(), mosaic, settings);
+    demosaic.demosaic(images->mosaic.get(), images->colours.get(), color::startingAt(mosaic, first.x - MARGIN, first.y - MARGIN), settings);
 
     blur(*images->colours, *images->smooth[0], *images->smooth[1], MEAN, MEAN_RADIUS, 1);
     run("detail_local_mean", full, *images->smooth[1], *images->mean, *images->noise);

@@ -1,6 +1,8 @@
 #include "CVLight/rgb_linearize.h"
 #include <napalm/gen/programs/demosaic_dfpd.h>
+#include <napalm/gen/programs/demosaic_xtrans.h>
 #include <napalm/gen/programs/linearize.h>
+#include "xtrans_table.h"
 namespace cvl
 {
     namespace
@@ -21,10 +23,12 @@ namespace cvl
     public:
         Private(napalm::Context & ctx):
             demosaic(*napalm::ProgramStore::create(&ctx)),
+            demosaic_xtrans(*napalm::ProgramStore::create(&ctx)),
             linearize(*napalm::ProgramStore::create(&ctx))
         {
         }
         napalm::gen::demosaic_dfpd demosaic;
+        napalm::gen::demosaic_xtrans demosaic_xtrans;
         napalm::gen::linearize linearize;
     };
 
@@ -94,23 +98,33 @@ namespace cvl
         constexpr int loc_size_x = 16;
         constexpr int loc_size_y = 16;
 
-        m_private->demosaic("dfpd_demosaic_image_image_avalue_kernel")(
-            device_queue_id,
-            napalm::ImgRegion(w, h).getBlocks(loc_size_x, loc_size_y),
-            napalm::ImgRegion(loc_size_x, loc_size_y),
-            linearized_in,
-            linear_rgb__out,
-            int32_t(mosaic_info.pattern),
-            w,
-            h,
-            settings.black,
-            settings.white,
-            settings.brightest,
-            settings.multipliers[0],
-            settings.multipliers[1],
-            settings.multipliers[2],
-            settings.lowest,
-            settings.highest);
+        const auto run = [&](auto && kernel, auto... pattern)
+        {
+            kernel(
+                device_queue_id,
+                napalm::ImgRegion(w, h).getBlocks(loc_size_x, loc_size_y),
+                napalm::ImgRegion(loc_size_x, loc_size_y),
+                linearized_in,
+                linear_rgb__out,
+                pattern...,
+                w,
+                h,
+                settings.black,
+                settings.white,
+                settings.brightest,
+                settings.multipliers[0],
+                settings.multipliers[1],
+                settings.multipliers[2],
+                settings.lowest,
+                settings.highest);
+        };
+        if (mosaic_info.pattern == color::MosaicInfo::PATTERN_XTRANS)
+        {
+            const auto table = xtransTable(mosaic_info);
+            run(m_private->demosaic_xtrans("demosaic_xtrans"), table[0], table[1], table[2]);
+        }
+        else
+            run(m_private->demosaic("dfpd_demosaic_image_image_avalue_kernel"), int32_t(mosaic_info.pattern));
     }
 
 }

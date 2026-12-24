@@ -1,5 +1,5 @@
 // The steps of the detail image around the demosaic and the block filter. They work on one tile, whose pixels outside
-// of the photo are mirrored. The noise model starts with the as-shot multipliers and the offset of the brightness,
+// of the photo are mirrored, or repeated for X-Trans. The noise model starts with the as-shot multipliers and the offset of the brightness,
 // then come 4 numbers for each band of each channel (brightness, red - green, blue - green), then the sum of all bands of the
 // brightness, and for each level the sums of the bands that are left in red - green and blue - green.
 constant sampler_t SAMPLER = CLK_NORMALIZED_COORDS_FALSE | CLK_ADDRESS_CLAMP_TO_EDGE | CLK_FILTER_NEAREST;
@@ -68,6 +68,24 @@ kernel void detail_repair(read_only image2d_t linear_photo, write_only image2d_t
     high = (high - black) * scale;
     const float width_of_noise = limit * sqrt(noise_scale * max(0.5f * (low + high), 0.0f) + noise_offset);
     write_imagef(output, place, clamp(own, low - width_of_noise, high + width_of_noise));
+}
+
+/// For X-Trans, without a limit. Outside of the photo the pattern of 6 pixels goes on.
+INLINE int repeated(int x, int n)
+{
+    if (x < 0)
+        x = (x % 6 + 6) % 6;
+    else if (x >= n)
+        x -= ((x - n) / 6 + 1) * 6;
+    return clamp(x, 0, n - 1);
+}
+
+kernel void detail_part_of_xtrans(read_only image2d_t linear_photo, write_only image2d_t output, float black, float white, int first_x,
+    int first_y, int width, int height)
+{
+    const int2 place = (int2)(get_global_id(0), get_global_id(1));
+    const int2 source = (int2)(repeated(place.x + first_x, width), repeated(place.y + first_y, height));
+    write_imagef(output, place, (min(at(linear_photo, source).x, white) - black) / (white - black));
 }
 
 /// A symmetric filter in one direction. The weights start with the one of the middle.

@@ -50,6 +50,7 @@ set (PROGRAMS
     src/kernels/spirv/convolv.spv
     src/kernels/spirv/kernel_convert.spv
     src/kernels/spirv/demosaic_dfpd.spv
+    src/kernels/spirv/demosaic_xtrans.spv
     src/kernels/spirv/detail.spv
     src/kernels/spirv/detail_dct.spv
     src/kernels/spirv/highlights.spv
