@@ -56,6 +56,22 @@ namespace cvl
     class Detail
     {
     public:
+        /// What sharpen() needs of a photo, 20 bytes for each pixel.
+        struct Kept
+        {
+            static constexpr size_t BYTES = 20;
+
+            std::unique_ptr<napalm::Img> brightness; /// clean, with an edge around the photo
+            std::unique_ptr<napalm::Img> parts; /// the share of the sharpening and the brightness it is added to
+            std::unique_ptr<napalm::Img> colours; /// as processTile() writes them
+            std::unique_ptr<napalm::Img> colour_change;
+            std::unique_ptr<napalm::Buffer> noise, weights;
+            std::array<float, 3> scales{1.0f, 1.0f, 1.0f};
+            float largest = 1.0f;
+            float colour = 0.0f;
+            float halo = 0.0f;
+        };
+
         explicit Detail(napalm::Context & ctx);
         ~Detail();
         Detail(const Detail &) = delete;
@@ -70,6 +86,16 @@ namespace cvl
         void processTile(int32_t tile, const napalm::Img & linear, float black, float white, const color::MosaicInfo & mosaic,
             RGBLinearize & demosaic, napalm::Img & output);
         void finish(napalm::Img & output);
+
+        /// Instead of a picture, the same work can give what every sharpening starts from. It can be used again for a photo of the
+        /// same size.
+        Kept reserveKept() const;
+        void processTile(int32_t tile, const napalm::Img & linear, float black, float white, const color::MosaicInfo & mosaic,
+            RGBLinearize & demosaic, Kept & kept);
+        /// Ends the work and releases the memory.
+        void finish(Kept & kept);
+        /// Makes the picture that the whole work would make with this sharpening, bit for bit.
+        void sharpen(const Kept & kept, float sharpening, napalm::Img & output);
         void releaseMemory();
     private:
         class Private;

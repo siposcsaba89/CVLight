@@ -8,6 +8,7 @@ constant sampler_t SAMPLER = CLK_NORMALIZED_COORDS_FALSE | CLK_ADDRESS_CLAMP_TO_
 #define ALL_BANDS (3 * BANDS)
 #define REMAINING (ALL_BANDS + 1)
 #define SMALL 8
+#define BLUR_RADIUS 4 // of the blur for the sharpening
 
 #define INLINE inline __attribute__((always_inline))
 
@@ -250,20 +251,32 @@ kernel void detail_colour_change(read_only image2d_t before, read_only image2d_t
     write_imagef(output, place, (float4)(change, 0.0f, 0.0f));
 }
 
-/// Writes the middle of the tile: the finished root of the brightness, the one for the colours, and the colour differences.
-kernel void detail_store(read_only image2d_t colours, read_only image2d_t clamped, read_only image2d_t clean, read_only image2d_t blurred,
+/// What a tile knows about a pixel before it is sharpened.
+typedef struct
+{
+    float brightness, blurred; /// clean, as square roots
+    float low, high; /// of the neighbours
+    float share; /// how much of the sharpening the pixel gets
+    float rest; /// the brightness with the noise that comes back
+    float3 colour; /// as it is stored: the root for the colours and the two differences
+} Pixel;
+
+INLINE float sharpened(Pixel p, float amount, float halo)
+{
+    const float y = p.brightness;
+    const float range = halo * (p.high - p.low);
+    return clamp(y + amount * p.share * (y - p.blurred), min(p.low - range, y), max(p.high + range, y)) - y + p.rest;
+}
+
+INLINE Pixel pixelAt(int2 place, read_only image2d_t colours, read_only image2d_t clamped, read_only image2d_t clean, read_only image2d_t blurred,
     read_only image2d_t variances, read_only image2d_t local_mean, read_only image2d_t grain_1, read_only image2d_t grain_2,
     read_only image2d_t grain_3, read_only image2d_t grain_4, read_only image2d_t smooth, global const float * kept,
-    write_only image2d_t output, global const float * noise, global const float * settings, int margin, int first_x, int first_y,
-    int columns, int rows)
+    global const float * noise, global const float * settings)
 {
-    const int2 target = (int2)(get_global_id(0), get_global_id(1));
-    if (target.x >= columns || target.y >= rows)
-        return;
-    const int2 place = target + margin;
-    const float opacity = settings[0], colour_opacity = settings[1], amount = settings[2], halo = settings[3];
+    const float opacity = settings[0], colour_opacity = settings[1];
     const float mask = settings[4], mask_floor = settings[5], largest = settings[6];
 
+    Pixel p;
     const float y = at(clean, place).x;
     float energy = 0.0f, low = 1e9f, high = -1e9f;
     for (int row = -1; row <= 1; ++row)
@@ -283,9 +296,11 @@ kernel void detail_store(read_only image2d_t colours, read_only image2d_t clampe
     }
     const float v = at(variances, place).x * settings[7];
     const float edge = sqrt(energy / 9.0f) / (mask * sqrt(v) + mask_floor);
-    const float share = smoothstep(0.5f, 2.0f, edge);
-    const float range = halo * (high - low);
-    const float sharp = clamp(y + amount * share * (y - at(blurred, place).x), min(low - range, y), max(high + range, y));
+    p.brightness = y;
+    p.blurred = at(blurred, place).x;
+    p.low = low;
+    p.high = high;
+    p.share = smoothstep(0.5f, 2.0f, edge);
 
     const float removed = at(clamped, place).x - y;
     const float grain = settings[8] * removed + settings[9] * at(grain_1, place).x + settings[10] * at(grain_2, place).x +
@@ -293,7 +308,7 @@ kernel void detail_store(read_only image2d_t colours, read_only image2d_t clampe
     const float t = max(at(local_mean, place).w, 0.25f * noise[3]);
     const float bias = v / (2.0f * sqrt(t));
     const float original = rootOfBrightness(colours, place, noise);
-    const float finished = sharp - y + mix(original, y + bias + grain, opacity);
+    p.rest = mix(original, y + bias + grain, opacity);
 
     const float root = y + opacity * bias;
     const float3 colour = at(colours, place).xyz * vload3(0, noise);
@@ -301,8 +316,86 @@ kernel void detail_store(read_only image2d_t colours, read_only image2d_t clampe
     float2 difference = own;
     if (colour_opacity > 0.0f)
         difference = mix(own, vload2(place.y * get_image_width(clean) + place.x, kept) + at(smooth, place).xy, colour_opacity);
-    write_imagef(output, target + (int2)(first_x, first_y),
-        (float4)(finished / largest, root / largest, difference / (4.0f * largest) + 0.5f));
+    p.colour = (float3)(root / largest, difference / (4.0f * largest) + 0.5f);
+    return p;
+}
+
+/// Writes the middle of the tile: the finished root of the brightness, the one for the colours, and the colour differences.
+kernel void detail_store(read_only image2d_t colours, read_only image2d_t clamped, read_only image2d_t clean, read_only image2d_t blurred,
+    read_only image2d_t variances, read_only image2d_t local_mean, read_only image2d_t grain_1, read_only image2d_t grain_2,
+    read_only image2d_t grain_3, read_only image2d_t grain_4, read_only image2d_t smooth, global const float * kept,
+    write_only image2d_t output, global const float * noise, global const float * settings, int margin, int first_x, int first_y,
+    int columns, int rows)
+{
+    const int2 target = (int2)(get_global_id(0), get_global_id(1));
+    if (target.x >= columns || target.y >= rows)
+        return;
+    const Pixel p = pixelAt(target + margin, colours, clamped, clean, blurred, variances, local_mean, grain_1, grain_2, grain_3, grain_4,
+        smooth, kept, noise, settings);
+    write_imagef(output, target + (int2)(first_x, first_y), (float4)(sharpened(p, settings[2], settings[3]) / settings[6], p.colour));
+}
+
+/// The same without the sharpening, for detail_sharpen.
+kernel void detail_keep(read_only image2d_t colours, read_only image2d_t clamped, read_only image2d_t clean, read_only image2d_t blurred,
+    read_only image2d_t variances, read_only image2d_t local_mean, read_only image2d_t grain_1, read_only image2d_t grain_2,
+    read_only image2d_t grain_3, read_only image2d_t grain_4, read_only image2d_t smooth, global const float * kept,
+    write_only image2d_t output, write_only image2d_t output_colours, global const float * noise, global const float * settings, int margin,
+    int first_x, int first_y, int columns, int rows)
+{
+    const int2 target = (int2)(get_global_id(0), get_global_id(1));
+    if (target.x >= columns || target.y >= rows)
+        return;
+    const Pixel p = pixelAt(target + margin, colours, clamped, clean, blurred, variances, local_mean, grain_1, grain_2, grain_3, grain_4,
+        smooth, kept, noise, settings);
+    write_imagef(output, target + (int2)(first_x, first_y), (float4)(p.share, p.rest, 0.0f, 0.0f));
+    write_imagef(output_colours, target + (int2)(first_x, first_y), (float4)(0.0f, p.colour));
+}
+
+/// The clean brightness, also of the edge around the photo that the blur needs. Tiles agree where they overlap.
+kernel void detail_keep_brightness(read_only image2d_t clean, write_only image2d_t output, int margin, int first_x, int first_y,
+    int columns, int rows)
+{
+    const int2 target = (int2)(get_global_id(0), get_global_id(1));
+    if (target.x < columns && target.y < rows)
+        write_imagef(output, target + (int2)(first_x, first_y), at(clean, target + margin));
+}
+
+/// Writes what detail_store writes. The steps of the blur are those of detail_blur, so every bit is the same.
+kernel void detail_sharpen(read_only image2d_t brightness, read_only image2d_t kept, read_only image2d_t colours, write_only image2d_t output,
+    global const float * weights, int first_weight, float amount, float halo, float largest)
+{
+    const int2 place = (int2)(get_global_id(0), get_global_id(1));
+    const int2 middle = place + BLUR_RADIUS;
+    float rows[2 * BLUR_RADIUS + 1];
+    for (int row = 0; row <= 2 * BLUR_RADIUS; ++row)
+    {
+        const int2 start = middle + (int2)(0, row - BLUR_RADIUS);
+        rows[row] = at(brightness, start).x * weights[first_weight];
+        for (int i = 1; i <= BLUR_RADIUS; ++i)
+            rows[row] += (at(brightness, start + (int2)(i, 0)).x + at(brightness, start - (int2)(i, 0)).x) * weights[first_weight + i];
+    }
+    Pixel p;
+    p.blurred = rows[BLUR_RADIUS] * weights[first_weight];
+    for (int i = 1; i <= BLUR_RADIUS; ++i)
+        p.blurred += (rows[BLUR_RADIUS + i] + rows[BLUR_RADIUS - i]) * weights[first_weight + i];
+    p.low = 1e9f;
+    p.high = -1e9f;
+    for (int row = -1; row <= 1; ++row)
+    {
+        for (int column = -1; column <= 1; ++column)
+        {
+            if (row == 0 && column == 0)
+                continue;
+            const float value = at(brightness, middle + (int2)(column, row)).x;
+            p.low = min(p.low, value);
+            p.high = max(p.high, value);
+        }
+    }
+    p.brightness = at(brightness, middle).x;
+    const float4 own = at(kept, place);
+    p.share = own.x;
+    p.rest = own.y;
+    write_imagef(output, place, (float4)(sharpened(p, amount, halo) / largest, at(colours, place).yzw));
 }
 
 /// Turns the stored values into camera colours times red, green and blue, in place.

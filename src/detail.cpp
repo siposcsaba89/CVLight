@@ -26,6 +26,7 @@ constexpr float NOTHING = -1e9f;
 
 constexpr int32_t WAVELET = 0, GAUSS = 3, MEAN = 8; /// where the weights start
 constexpr int32_t MEAN_RADIUS = 6;
+constexpr int32_t BLUR_RADIUS = 4; /// before the sharpening
 
 std::vector<float> blurWeights()
 {
@@ -143,6 +144,49 @@ public:
             values.colour_limits[level]);
     }
 
+    /// What a tile stores of the photo.
+    struct Part
+    {
+        Region first, size;
+    };
+
+    /// Everything of a tile but the last step, store().
+    void calculateTile(const Part & part, const napalm::Img & linear, float black, float white, const color::MosaicInfo & mosaic,
+        RGBLinearize & demosaic);
+
+    Part partOf(int32_t index) const
+    {
+        const int32_t in_row = Region(photo).getBlocks(tile).x;
+        const Region first(index % in_row * tile.x, index / in_row * tile.y);
+        return {first, Region(std::min(tile.x, photo.x - first.x), std::min(tile.y, photo.y - first.y))};
+    }
+
+    template <typename... Outputs>
+    void store(const char * kernel, const Part & part, Outputs &... outputs)
+    {
+        const Scale & scale = images->scales[0];
+        run(kernel, part.size, *images->colours, *scale.input, *scale.clean, *images->blurred, *scale.variance, *images->mean,
+            *images->grain[0], *images->grain[1], *images->grain[2], *images->grain[3], *images->smooth[1], *images->kept, outputs...,
+            *images->noise, *images->settings, MARGIN, part.first.x, part.first.y, part.size.x, part.size.y);
+    }
+
+    void finishCoarseColours()
+    {
+        if (values.colour <= 0.0f)
+            return;
+        const napalm::Img * input = images->small_colours.get();
+        for (int32_t level = FINE_LEVELS; level < LEVELS; ++level)
+        {
+            const int32_t index = level - FINE_LEVELS;
+            napalm::Img & smooth = *images->small_smooth[index % 2];
+            colourLevel(level, 1 << index, *input, smooth, *images->small_mean, *images->small_taken, *images->small_kept);
+            input = &smooth;
+        }
+        run("detail_colour_change", input->img_size, *images->small_colours, *input, *images->small_kept, *images->small_change);
+    }
+
+    std::array<float, 3> scales() const { return highlights ? clipped_photo.scales() : std::array{1.0f, 1.0f, 1.0f}; }
+
     void setLargest(float brightest)
     {
         largest = 1.25f * std::sqrt(brightest + noise.brightness_offset);
@@ -259,74 +303,109 @@ int32_t Detail::tileCount() const
     return m_private->photo.getBlocks(m_private->tile).area();
 }
 
+void Detail::Private::calculateTile(const Part & part, const napalm::Img & linear, float black, float white, const color::MosaicInfo & mosaic,
+    RGBLinearize & demosaic)
+{
+    const Region full = images->mosaic->img_size;
+    const auto & [first, size] = part;
+
+    if (highlights)
+        highlights->repair(clipped_photo, *images->mosaic, Region(first.x - MARGIN, first.y - MARGIN),
+            {noise.scale, noise.offset, values.hot_pixel_limit});
+    else
+        run("detail_repair", full, linear, *images->mosaic, black, white, first.x - MARGIN, first.y - MARGIN, photo.x, photo.y,
+            noise.scale, noise.offset, values.hot_pixel_limit);
+    const float strongest = std::ranges::max(noise.multipliers);
+    const float brightest = highlights ? clipped_photo.brightest : 1.0f;
+    DemosaicSettings settings{.brightest = -NOTHING, .lowest = NOTHING, .highest = -NOTHING};
+    std::ranges::transform(noise.multipliers, settings.multipliers.begin(), [&](float value) { return value / (strongest * brightest); });
+    demosaic.demosaic(images->mosaic.get(), images->colours.get(), mosaic, settings);
+
+    blur(*images->colours, *images->smooth[0], *images->smooth[1], MEAN, MEAN_RADIUS, 1);
+    run("detail_local_mean", full, *images->smooth[1], *images->mean, *images->noise);
+    Scale & scale = images->scales[0];
+    run("detail_brightness", full, *images->colours, *images->mean, *scale.input, *scale.variance, *images->noise,
+        values.brightness_strength, values.speck_limit);
+    cleanBrightness();
+
+    run("detail_colour_start", full, *images->colours, *scale.clean, *images->mean, *scale.variance, *images->smooth[0], *images->noise,
+        values.brightness / values.brightness_strength);
+    if (values.colour > 0.0f)
+    {
+        for (int32_t level = 0; level < FINE_LEVELS; ++level)
+            colourLevel(level, 1 << level, *images->smooth[level % 2], *images->smooth[1 - level % 2], *images->mean, *images->taken, *images->kept);
+        const Region small = Region(size).getBlocks(SMALL, SMALL);
+        for (const auto & [from, to] : {std::pair(&images->smooth[1], &images->small_colours), std::pair(&images->mean, &images->small_mean)})
+            run("detail_colour_small", small, **from, **to, MARGIN, first.x / SMALL, first.y / SMALL, small.x, small.y);
+    }
+
+    blur(*scale.clean, *images->work, *images->blurred, GAUSS, BLUR_RADIUS, 1);
+    run("detail_removed", full, *scale.input, *scale.clean, *scale.pilot);
+    for (size_t level = 0; level < images->grain.size(); ++level)
+        blur(level == 0 ? *scale.pilot : *images->grain[level - 1], *images->work, *images->grain[level], WAVELET, 2, 1 << level);
+}
+
 void Detail::processTile(int32_t tile, const napalm::Img & linear, float black, float white, const color::MosaicInfo & mosaic, RGBLinearize & demosaic,
     napalm::Img & output)
 {
+    const Private::Part part = m_private->partOf(tile);
+    m_private->calculateTile(part, linear, black, white, mosaic, demosaic);
+    m_private->store("detail_store", part, output);
+}
+
+void Detail::processTile(int32_t tile, const napalm::Img & linear, float black, float white, const color::MosaicInfo & mosaic, RGBLinearize & demosaic,
+    Kept & kept)
+{
     Private & p = *m_private;
-    Private::Images & images = *p.images;
-    const int32_t in_row = p.photo.getBlocks(p.tile).x;
-    const Region first(tile % in_row * p.tile.x, tile / in_row * p.tile.y);
-    const Region size(std::min(p.tile.x, p.photo.x - first.x), std::min(p.tile.y, p.photo.y - first.y));
-    const Region full = images.mosaic->img_size;
-
-    if (p.highlights)
-        p.highlights->repair(p.clipped_photo, *images.mosaic, Region(first.x - MARGIN, first.y - MARGIN),
-            {p.noise.scale, p.noise.offset, p.values.hot_pixel_limit});
-    else
-        p.run("detail_repair", full, linear, *images.mosaic, black, white, first.x - MARGIN, first.y - MARGIN, p.photo.x, p.photo.y,
-            p.noise.scale, p.noise.offset, p.values.hot_pixel_limit);
-    const float strongest = std::ranges::max(p.noise.multipliers);
-    const float brightest = p.highlights ? p.clipped_photo.brightest : 1.0f;
-    DemosaicSettings settings{.brightest = -NOTHING, .lowest = NOTHING, .highest = -NOTHING};
-    std::ranges::transform(p.noise.multipliers, settings.multipliers.begin(), [&](float value) { return value / (strongest * brightest); });
-    demosaic.demosaic(images.mosaic.get(), images.colours.get(), mosaic, settings);
-
-    p.blur(*images.colours, *images.smooth[0], *images.smooth[1], MEAN, MEAN_RADIUS, 1);
-    p.run("detail_local_mean", full, *images.smooth[1], *images.mean, *images.noise);
-    Private::Scale & scale = images.scales[0];
-    p.run("detail_brightness", full, *images.colours, *images.mean, *scale.input, *scale.variance, *images.noise,
-        p.values.brightness_strength, p.values.speck_limit);
-    p.cleanBrightness();
-
-    p.run("detail_colour_start", full, *images.colours, *scale.clean, *images.mean, *scale.variance, *images.smooth[0], *images.noise,
-        p.values.brightness / p.values.brightness_strength);
-    if (p.values.colour > 0.0f)
-    {
-        for (int32_t level = 0; level < FINE_LEVELS; ++level)
-            p.colourLevel(level, 1 << level, *images.smooth[level % 2], *images.smooth[1 - level % 2], *images.mean, *images.taken, *images.kept);
-        const Region small = Region(size).getBlocks(SMALL, SMALL);
-        for (const auto & [from, to] : {std::pair(&images.smooth[1], &images.small_colours), std::pair(&images.mean, &images.small_mean)})
-            p.run("detail_colour_small", small, **from, **to, MARGIN, first.x / SMALL, first.y / SMALL, small.x, small.y);
-    }
-
-    p.blur(*scale.clean, *images.work, *images.blurred, GAUSS, 4, 1);
-    p.run("detail_removed", full, *scale.input, *scale.clean, *scale.pilot);
-    for (size_t level = 0; level < images.grain.size(); ++level)
-        p.blur(level == 0 ? *scale.pilot : *images.grain[level - 1], *images.work, *images.grain[level], WAVELET, 2, 1 << level);
-    p.run("detail_store", size, *images.colours, *scale.input, *scale.clean, *images.blurred, *scale.variance, *images.mean, *images.grain[0],
-        *images.grain[1], *images.grain[2], *images.grain[3], *images.smooth[1], *images.kept, output, *images.noise, *images.settings, MARGIN,
-        first.x, first.y, size.x, size.y);
+    const Private::Part part = p.partOf(tile);
+    p.calculateTile(part, linear, black, white, mosaic, demosaic);
+    p.store("detail_keep", part, *kept.parts, *kept.colours);
+    const Region size(part.size.x + 2 * BLUR_RADIUS, part.size.y + 2 * BLUR_RADIUS);
+    p.run("detail_keep_brightness", size, *p.images->scales[0].clean, *kept.brightness, MARGIN - BLUR_RADIUS, part.first.x, part.first.y,
+        size.x, size.y);
 }
 
 void Detail::finish(napalm::Img & output)
 {
     Private & p = *m_private;
-    Private::Images & images = *p.images;
-    if (p.values.colour > 0.0f)
-    {
-        const napalm::Img * input = images.small_colours.get();
-        for (int32_t level = FINE_LEVELS; level < LEVELS; ++level)
-        {
-            const int32_t index = level - FINE_LEVELS;
-            napalm::Img & smooth = *images.small_smooth[index % 2];
-            p.colourLevel(level, 1 << index, *input, smooth, *images.small_mean, *images.small_taken, *images.small_kept);
-            input = &smooth;
-        }
-        p.run("detail_colour_change", input->img_size, *images.small_colours, *input, *images.small_kept, *images.small_change);
-    }
-    const std::array<float, 3> scale = p.highlights ? p.clipped_photo.scales() : std::array{1.0f, 1.0f, 1.0f};
-    p.run("detail_finish", output.img_size, output, output, *images.small_change, *images.noise, p.largest, p.values.colour,
+    p.finishCoarseColours();
+    const std::array<float, 3> scale = p.scales();
+    p.run("detail_finish", output.img_size, output, output, *p.images->small_change, *p.images->noise, p.largest, p.values.colour,
         scale[0], scale[1], scale[2]);
+}
+
+Detail::Kept Detail::reserveKept() const
+{
+    const Private & p = *m_private;
+    Kept kept;
+    kept.brightness = p.image(napalm::IMG_CHANNEL_FORMAT_R, Region(p.photo.x + 2 * BLUR_RADIUS, p.photo.y + 2 * BLUR_RADIUS));
+    kept.parts = p.image(napalm::IMG_CHANNEL_FORMAT_RG, p.photo);
+    kept.colours.reset(p.ctx.createImg(napalm::ImgFormat(napalm::IMG_CHANNEL_FORMAT_RGBA, napalm::DATA_TYPE_UNORM_INT16), p.photo));
+    return kept;
+}
+
+void Detail::finish(Kept & kept)
+{
+    Private & p = *m_private;
+    p.finishCoarseColours();
+    p.ctx.finish(0);
+    kept.colour_change = std::move(p.images->small_change);
+    kept.noise = std::move(p.images->noise);
+    kept.weights = std::move(p.images->weights);
+    kept.scales = p.scales();
+    kept.largest = p.largest;
+    kept.colour = p.values.colour;
+    kept.halo = p.values.sharpening_halo;
+    releaseMemory();
+}
+
+void Detail::sharpen(const Kept & kept, float sharpening, napalm::Img & output)
+{
+    Private & p = *m_private;
+    p.run("detail_sharpen", output.img_size, *kept.brightness, *kept.parts, *kept.colours, output, *kept.weights, GAUSS, sharpening, kept.halo,
+        kept.largest);
+    p.run("detail_finish", output.img_size, output, output, *kept.colour_change, *kept.noise, kept.largest, kept.colour, kept.scales[0],
+        kept.scales[1], kept.scales[2]);
 }
 
 void Detail::releaseMemory()
