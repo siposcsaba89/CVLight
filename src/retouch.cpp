@@ -53,12 +53,12 @@ Retouch::~Retouch() = default;
 
 float Retouch::reach(float radius)
 {
-    return radius + std::clamp(radius * 0.2f, 1.5f, 8.0f);
+    return radius + std::clamp(radius * 0.25f, 1.5f, 24.0f);
 }
 
 float Retouch::border(float radius)
 {
-    return reach(radius) + std::clamp(radius * 0.3f, 3.0f, 16.0f);
+    return reach(radius) + std::clamp(radius * 0.3f, 3.0f, 24.0f);
 }
 
 Retouch::Box Retouch::changedBox(const Spot & spot, const napalm::ImgRegion & photo)
