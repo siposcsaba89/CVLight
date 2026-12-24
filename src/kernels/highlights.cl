@@ -4,6 +4,9 @@
 constant sampler_t SAMPLER = CLK_NORMALIZED_COORDS_FALSE | CLK_ADDRESS_CLAMP_TO_EDGE | CLK_FILTER_NEAREST;
 #define CELL 16
 #define EDGE_DISTANCE 6
+#define XTRANS 4
+#define XTRANS_BLOCK 3 // the smallest square with all colours at every place
+#define XTRANS_PERIOD 6
 #define INLINE inline __attribute__((always_inline))
 
 INLINE int mirror(int x, int n)
@@ -13,15 +16,48 @@ INLINE int mirror(int x, int n)
     return x < n ? x : period - x;
 }
 
+/// Outside of the photo a place with the same colour.
+INLINE int inside(int x, int n, int pattern)
+{
+    if (pattern != XTRANS)
+        return mirror(x, n);
+    if (x < 0)
+        x = (x % XTRANS_PERIOD + XTRANS_PERIOD) % XTRANS_PERIOD;
+    else if (x >= n)
+        x -= ((x - n) / XTRANS_PERIOD + 1) * XTRANS_PERIOD;
+    return clamp(x, 0, n - 1);
+}
+
 /// 0 is red, 1 green and 2 blue
 INLINE int channelAt(int x, int y, int pattern)
 {
     return ((x + pattern) & 1) + ((y + pattern / 2) & 1);
 }
 
+/// The table has 2 bits for each colour, 12 colours in each number.
+INLINE int xtransChannelAt(int x, int y, const uint table[3])
+{
+    const int row = y % XTRANS_PERIOD, column = x % XTRANS_PERIOD;
+    return table[row / 2] >> (2 * (row % 2 * XTRANS_PERIOD + column)) & 3;
+}
+
 INLINE float rawAt(read_only image2d_t linear_photo, int x, int y, float black)
 {
     return (read_imagef(linear_photo, SAMPLER, (int2)(x, y)).x - black) / (1.0f - black);
+}
+
+/// Colours next to edges can be fringes of the lens.
+INLINE bool isFlat(read_only image2d_t linear_photo, int x, int y, float black)
+{
+    const float own = rawAt(linear_photo, x, y, black);
+    bool is_flat = true;
+    for (int i = 0; i < 4; ++i)
+    {
+        const int distance = i < 2 ? -EDGE_DISTANCE : EDGE_DISTANCE;
+        const float other = rawAt(linear_photo, x + (i & 1) * distance, y + (1 - (i & 1)) * distance, black);
+        is_flat = is_flat && other > 0.7f * own && other < 1.4f * own;
+    }
+    return is_flat;
 }
 
 /// For each cell the sum of the bright colours without a clipped channel, and their weight.
@@ -47,18 +83,44 @@ kernel void highlight_colours(read_only image2d_t linear_photo, global float * s
                 highest = max(highest, value);
                 colour[channel] += value * multipliers[channel];
             }
-            // Colours next to edges can be fringes of the lens.
-            const int green = y + (channelAt(x, y, pattern) == 1 ? 0 : 1);
-            const float own = rawAt(linear_photo, x, green, black);
-            bool is_flat = true;
-            for (int i = 0; i < 4; ++i)
-            {
-                const int distance = i < 2 ? -EDGE_DISTANCE : EDGE_DISTANCE;
-                const float other = rawAt(linear_photo, x + (i & 1) * distance, green + (1 - (i & 1)) * distance, black);
-                is_flat = is_flat && other > 0.7f * own && other < 1.4f * own;
-            }
-            if (highest < clipped && is_flat)
+            const int green_row = y + (channelAt(x, y, pattern) == 1 ? 0 : 1);
+            if (highest < clipped && isFlat(linear_photo, x, green_row, black))
                 sum += smoothstep(0.35f, 0.95f, highest) * (float4)(colour[0], colour[1], colour[2], 1.0f);
+        }
+    }
+    vstore4(sum, cell.y * columns + cell.x, sums);
+}
+
+kernel void highlight_colours_xtrans(read_only image2d_t linear_photo, global float * sums, int columns, int rows, int width, int height,
+    uint table_0, uint table_1, uint table_2, float black, float clipped, float red, float green, float blue)
+{
+    const int2 cell = (int2)(get_global_id(0), get_global_id(1));
+    if (cell.x >= columns || cell.y >= rows)
+        return;
+    const float multipliers[3] = {red, green, blue};
+    const uint table[3] = {table_0, table_1, table_2};
+    float4 sum = 0.0f;
+    for (int y = cell.y * CELL; y < min((cell.y + 1) * CELL, height) - XTRANS_BLOCK + 1; y += XTRANS_BLOCK)
+    {
+        for (int x = cell.x * CELL; x < min((cell.x + 1) * CELL, width) - XTRANS_BLOCK + 1; x += XTRANS_BLOCK)
+        {
+            float colour[3] = {0.0f, 0.0f, 0.0f};
+            float count[3] = {0.0f, 0.0f, 0.0f};
+            float highest = 0.0f;
+            int2 green_place = (int2)(x, y);
+            for (int i = 0; i < XTRANS_BLOCK * XTRANS_BLOCK; ++i)
+            {
+                const int2 place = (int2)(x + i % XTRANS_BLOCK, y + i / XTRANS_BLOCK);
+                const int channel = xtransChannelAt(place.x, place.y, table);
+                const float value = rawAt(linear_photo, place.x, place.y, black);
+                highest = max(highest, value);
+                colour[channel] += value * multipliers[channel];
+                count[channel] += 1.0f;
+                green_place = channel == 1 ? place : green_place;
+            }
+            if (highest < clipped && isFlat(linear_photo, green_place.x, green_place.y, black))
+                sum += smoothstep(0.35f, 0.95f, highest) *
+                    (float4)(colour[0] / count[0], colour[1] / count[1], colour[2] / count[2], 1.0f);
         }
     }
     vstore4(sum, cell.y * columns + cell.x, sums);
@@ -77,8 +139,9 @@ INLINE float2 coloursAt(global const float * colours, int columns, int rows, int
 
 /// Limits hot pixels like detail_repair, then replaces clipped values. The colours are log(green / red) and log(blue / red).
 kernel void highlight_repair(read_only image2d_t linear_photo, write_only image2d_t output, global const float * colours,
-    int columns, int rows, int first_x, int first_y, int width, int height, int pattern, float black, float clipped,
-    float red, float green, float blue, float noise_scale, float noise_offset, float limit, float scale, float offset, int is_balanced)
+    int columns, int rows, int first_x, int first_y, int width, int height, int pattern, uint table_0, uint table_1, uint table_2,
+    float black, float clipped, float red, float green, float blue, float noise_scale, float noise_offset, float limit, float scale,
+    float offset, int is_balanced)
 {
     const int2 place = (int2)(get_global_id(0), get_global_id(1));
     const int2 size = get_image_dim(output);
@@ -86,9 +149,12 @@ kernel void highlight_repair(read_only image2d_t linear_photo, write_only image2
         return;
     const int x = place.x + first_x, y = place.y + first_y;
     const float multipliers[3] = {red, green, blue};
-    const int channel = channelAt(mirror(x, width), mirror(y, height), pattern);
+    const uint table[3] = {table_0, table_1, table_2};
+    const bool is_xtrans = pattern == XTRANS;
+    const int2 source = (int2)(inside(x, width, pattern), inside(y, height, pattern));
+    const int channel = is_xtrans ? xtransChannelAt(source.x, source.y, table) : channelAt(source.x, source.y, pattern);
     const float multiplier = multipliers[channel];
-    float own = rawAt(linear_photo, mirror(x, width), mirror(y, height), black);
+    float own = rawAt(linear_photo, source.x, source.y, black);
     if (limit > 0.0f)
     {
         float low = 1e9f, high = -1e9f;
@@ -111,8 +177,8 @@ kernel void highlight_repair(read_only image2d_t linear_photo, write_only image2
         for (int i = 0; i < 25; ++i)
         {
             const int right = i % 5 - 2, down = i / 5 - 2;
-            const int column = mirror(x + right, width), row = mirror(y + down, height);
-            const int other = channelAt(column, row, pattern);
+            const int column = inside(x + right, width, pattern), row = inside(y + down, height, pattern);
+            const int other = is_xtrans ? xtransChannelAt(column, row, table) : channelAt(column, row, pattern);
             const float value = max(rawAt(linear_photo, column, row, black), 1e-4f);
             const float weight = value * value * value * exp(-0.5f * (float)(right * right + down * down));
             weights[other] += weight;

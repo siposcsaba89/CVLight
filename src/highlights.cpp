@@ -5,6 +5,7 @@
 #include <vector>
 #include <Eigen/Dense>
 #include <napalm/gen/programs/highlights.h>
+#include "xtrans_table.h"
 
 namespace cvl
 {
@@ -80,10 +81,11 @@ public:
         Region size = photo.linear->img_size;
         Region cells = size.getBlocks(CELL, CELL);
         const auto & multipliers = photo.multipliers;
+        const auto table = xtransTable(photo.mosaic);
         steps("highlight_repair")(0, output.img_size.getBlocks(GROUP, GROUP), Region(GROUP, GROUP), *photo.linear, output,
-            *photo.colours, cells.x, cells.y, first.x, first.y, size.x, size.y, int32_t(photo.mosaic.pattern), photo.black,
-            CLIPPED, multipliers[0], multipliers[1], multipliers[2], hot_pixels.noise_scale, hot_pixels.noise_offset,
-            hot_pixels.limit, scale, offset, int32_t(is_balanced));
+            *photo.colours, cells.x, cells.y, first.x, first.y, size.x, size.y, int32_t(photo.mosaic.pattern), table[0],
+            table[1], table[2], photo.black, CLIPPED, multipliers[0], multipliers[1], multipliers[2], hot_pixels.noise_scale,
+            hot_pixels.noise_offset, hot_pixels.limit, scale, offset, int32_t(is_balanced));
     }
 
     napalm::Context & ctx;
@@ -101,9 +103,17 @@ std::unique_ptr<napalm::Buffer> Highlights::findColours(const Photo & photo)
     const size_t count = size_t(cells.x) * cells.y;
     const std::unique_ptr<napalm::Buffer> found(m_private->ctx.createBuffer(count * 4 * sizeof(float)));
     const auto & multipliers = photo.multipliers;
-    m_private->steps("highlight_colours")(0, cells.getBlocks(GROUP, GROUP), Region(GROUP, GROUP), *photo.linear, *found, cells.x,
-        cells.y, size.x, size.y, int32_t(photo.mosaic.pattern), photo.black, CLIPPED, multipliers[0], multipliers[1],
-        multipliers[2]);
+    const auto find = [&](const char * kernel, auto... pattern) {
+        m_private->steps(kernel)(0, cells.getBlocks(GROUP, GROUP), Region(GROUP, GROUP), *photo.linear, *found, cells.x, cells.y, size.x,
+            size.y, pattern..., photo.black, CLIPPED, multipliers[0], multipliers[1], multipliers[2]);
+    };
+    if (photo.mosaic.pattern == color::MosaicInfo::PATTERN_XTRANS)
+    {
+        const auto table = xtransTable(photo.mosaic);
+        find("highlight_colours_xtrans", table[0], table[1], table[2]);
+    }
+    else
+        find("highlight_colours", int32_t(photo.mosaic.pattern));
     std::vector<Eigen::Vector4f> sums(count);
     found->read(sums.data());
 

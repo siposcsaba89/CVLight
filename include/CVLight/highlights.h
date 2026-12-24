@@ -30,7 +30,7 @@ namespace cvl
         {
             float noise_scale = 0.0f;
             float noise_offset = 0.0f;
-            float limit = 0.0f; /// in standard deviations, 0 changes nothing
+            float limit = 0.0f; /// in standard deviations, 0 changes nothing. Must be 0 for X-Trans
         };
 
         explicit Highlights(napalm::Context & ctx);
@@ -41,7 +41,7 @@ namespace cvl
         /// The colours of bright areas, for each part of the photo.
         std::unique_ptr<napalm::Buffer> findColours(const Photo & photo);
         /// Black is 0 and white 1 in the output. Brighter values reach up to 1 / scale. The output can be a part of
-        /// the photo, places outside of the photo are mirrored.
+        /// the photo, places outside of the photo are mirrored, or repeated for X-Trans.
         void repair(const Photo & photo, napalm::Img & output, napalm::ImgRegion first, const HotPixels & hot_pixels);
         /// The colours of the demosaiced photo are multiplied by the scales.
         void demosaic(const Photo & photo, napalm::Img & output, RGBLinearize & demosaic);
