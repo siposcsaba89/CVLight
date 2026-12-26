@@ -28,13 +28,15 @@ namespace cvl
 
     void Histogram::operator()(
         const napalm::Img * d_input_img,
-        int32_t device_queue_id)
+        int32_t device_queue_id,
+        std::optional<HistogramRows> rows)
     {
+        const HistogramRows part = rows.value_or(HistogramRows{0, d_input_img->img_size.y});
 
         int32_t num_pixel_per_thread = 16;
         // round up so trailing columns are not skipped (kernel guards idx < image_width)
         int32_t w = (d_input_img->img_size.x + num_pixel_per_thread - 1) / num_pixel_per_thread;
-        int32_t h = d_input_img->img_size.y;
+        int32_t h = part.count;
         auto block_size = napalm::ImgRegion(16, 16);
         auto block_num = napalm::ImgRegion(w, h).getBlocks(block_size);
         size_t temporal_hist_size = block_num.x * block_num.y * 256 * 3 * sizeof(uint32_t);
@@ -60,7 +62,9 @@ namespace cvl
                 block_size,
                 d_input_img,
                 num_pixel_per_thread,
-                m_private->m_d_temporal_histograms.get());
+                m_private->m_d_temporal_histograms.get(),
+                part.first,
+                part.count);
             
             auto block_size_agg = napalm::ImgRegion(256);
             auto block_num_agg = napalm::ImgRegion(256 * 3).getBlocks(block_size_agg);
@@ -74,11 +78,13 @@ namespace cvl
         }
     }
 
-    void Histogram::countClipped(const napalm::Img * d_input_img, napalm::Buffer * d_count, int32_t device_queue_id)
+    void Histogram::countClipped(const napalm::Img * d_input_img, napalm::Buffer * d_count, int32_t device_queue_id,
+        std::optional<HistogramRows> rows)
     {
+        const HistogramRows part = rows.value_or(HistogramRows{0, d_input_img->img_size.y});
         int32_t num_pixel_per_thread = 16;
         auto block_size = napalm::ImgRegion(16, 16);
-        auto block_num = napalm::ImgRegion(d_input_img->img_size.x, d_input_img->img_size.y)
+        auto block_num = napalm::ImgRegion(d_input_img->img_size.x, part.count)
             .getBlocks(num_pixel_per_thread).getBlocks(block_size);
         m_private->histogram_kernel("count_clipped")(
             device_queue_id,
@@ -86,7 +92,9 @@ namespace cvl
             block_size,
             d_input_img,
             num_pixel_per_thread,
-            d_count);
+            d_count,
+            part.first,
+            part.count);
     }
 
     napalm::Buffer * Histogram::getHistogram()

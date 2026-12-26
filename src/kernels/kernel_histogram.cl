@@ -159,11 +159,10 @@ void histogram_sum_partial_results_unorm8(global uint *partial_histogram, int nu
 // we store 256 Red bins, followed by 256 Green bins and then the 256 Blue bins.
 //
 kernel
-void histogram_image_rgba_unorm8(image2d_t img, int num_pixels_per_workitem, global uint *histogram)
+void histogram_image_rgba_unorm8(image2d_t img, int num_pixels_per_workitem, global uint *histogram, int first_row, int rows)
 {
     int     local_size = (int)get_local_size(0) * (int)get_local_size(1);
     int     image_width = get_image_width(img);
-    int     image_height = get_image_height(img);
     int     group_indx = mad24((int)get_group_id(1), (int)get_num_groups(0), (int)get_group_id(0)) * 256 * 3;
     int     x = get_global_id(0);
     int     y = get_global_id(1);
@@ -189,10 +188,10 @@ void histogram_image_rgba_unorm8(image2d_t img, int num_pixels_per_workitem, glo
     int     i, idx;
     for (i=0, idx=x; i<num_pixels_per_workitem; i++, idx+=get_global_size(0))
     {
-        if ((idx < image_width) && (y < image_height))
+        if ((idx < image_width) && (y < rows))
         {                
             float4 clr = read_imagef(img, 
-                (int2)(idx, y));
+                (int2)(idx, first_row + y));
     
             uchar   indx_x, indx_y, indx_z;
             indx_x = convert_uchar_sat_rte(clr.x * 255.0f);
@@ -230,19 +229,19 @@ void histogram_image_rgba_unorm8(image2d_t img, int num_pixels_per_workitem, glo
 // Adds the number of pixels with at least one channel that an 8-bit image shows as 255 when it is rounded. White can be
 // a little less than 1 after the sRGB gamma.
 kernel
-void count_clipped(read_only image2d_t img, int num_pixels_per_workitem, global uint * count)
+void count_clipped(read_only image2d_t img, int num_pixels_per_workitem, global uint * count, int first_row, int rows)
 {
     const int width = get_image_width(img);
     const int y = get_global_id(1);
-    if (y >= get_image_height(img))
+    if (y >= rows)
         return;
 
     int clipped = 0;
     const int first = (int)get_global_id(0) * num_pixels_per_workitem;
     for (int x = first; x < min(first + num_pixels_per_workitem, width); ++x)
     {
-        const float4 clr = read_imagef(img, (int2)(x, y));
-        clipped += max(clr.x, max(clr.y, clr.z)) >= 254.5f / 255.0f ? 1 : 0;
+        const float4 clr = read_imagef(img, (int2)(x, first_row + y));
+        clipped += rint(max(clr.x, max(clr.y, clr.z)) * 255.0f) >= 255.0f ? 1 : 0;
     }
     if (clipped > 0)
         atomic_add(count, (uint)clipped);
