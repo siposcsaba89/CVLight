@@ -5,13 +5,6 @@
 #include <napalm/napalm.h>
 namespace cvl
 {
-    /// The result can be a part of a larger image. An image with 8 bits needs values that are rounded to them.
-    struct ToneOutput
-    {
-        int32_t first_row = 0;
-        bool in_8_bits = false;
-    };
-
     class ToneMapping
     {
     public:
@@ -32,8 +25,7 @@ namespace cvl
             napalm::Buffer * d_Final_RGB,
             bool keeps_hue = false, /// of colours that are too bright for the screen, instead of clipping each channel
             int32_t device_queue_id = 0,
-            napalm::Buffer * d_light = nullptr,
-            ToneOutput output = {});
+            napalm::Buffer * d_light = nullptr);
 
         /// render with a CameraLook; the user curve is applied to the display values
         void applyLook(
@@ -46,8 +38,7 @@ namespace cvl
             napalm::Buffer * d_Final_RGB,
             bool keeps_hue = false, /// of colours that are too bright for the screen, instead of clipping each channel
             int32_t device_queue_id = 0,
-            napalm::Buffer * d_light = nullptr,
-            ToneOutput output = {});
+            napalm::Buffer * d_light = nullptr);
 
     private:
         class Private;

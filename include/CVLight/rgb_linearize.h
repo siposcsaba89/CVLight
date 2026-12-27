@@ -36,6 +36,9 @@ namespace cvl
             napalm::Buffer * lut = nullptr, /// lut can be nullptr
             bool keep_black = false, /// only divide by the white level, so that no value below black is lost
             int32_t device_queue_id = 0);
+        /// The same for 16-bit samples, whose rows follow each other in the buffer.
+        void linearize(const napalm::Buffer & samples, size_t first_byte, int32_t samples_per_row, napalm::Img & linearized_out,
+            const color::LinearizationInfo & linearize_info, napalm::Buffer * lut, bool keep_black);
         ///demosaic linearized camera raw data
         void demosaic(
             napalm::Img * linearized_in, /// linearized output

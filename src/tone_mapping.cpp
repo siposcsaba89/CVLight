@@ -34,11 +34,10 @@ namespace cvl
         napalm::Buffer * d_Final_RGB,
         bool keeps_hue,
         int32_t device_queue_id,
-        napalm::Buffer * d_light,
-        ToneOutput output)
+        napalm::Buffer * d_light)
     {
-        int32_t w = pro_photo_RGB->img_size.x;
-        int32_t h = pro_photo_RGB->img_size.y;
+        int32_t w = sRGB_out->img_size.x;
+        int32_t h = sRGB_out->img_size.y;
         const int loc_size_x = 16;
         const int loc_size_y = 16;
 
@@ -55,9 +54,7 @@ namespace cvl
                 d_user_curve,
                 d_Final_RGB,
                 int32_t(keeps_hue),
-                d_light,
-                output.first_row,
-                int32_t(output.in_8_bits));
+                d_light);
         }
         else if (d_user_curve)
         {
@@ -71,9 +68,7 @@ namespace cvl
                 d_tone_mapping_table,
                 d_user_curve,
                 d_Final_RGB,
-                int32_t(keeps_hue),
-                output.first_row,
-                int32_t(output.in_8_bits));
+                int32_t(keeps_hue));
         }
         else
         {
@@ -86,9 +81,7 @@ namespace cvl
                 tone_exposure,
                 d_tone_mapping_table,
                 d_Final_RGB,
-                int32_t(keeps_hue),
-                output.first_row,
-                int32_t(output.in_8_bits));
+                int32_t(keeps_hue));
         }
     }
 
@@ -102,14 +95,13 @@ namespace cvl
         napalm::Buffer * d_Final_RGB,
         bool keeps_hue,
         int32_t device_queue_id,
-        napalm::Buffer * d_light,
-        ToneOutput output)
+        napalm::Buffer * d_light)
     {
         const int loc_size = 16;
         if (d_light)
             m_private->tone_mapping("light_look_kernel_sRGB")(
                 device_queue_id,
-                napalm::ImgRegion(pro_photo_RGB->img_size.x, pro_photo_RGB->img_size.y).getBlocks(loc_size, loc_size),
+                napalm::ImgRegion(sRGB_out->img_size.x, sRGB_out->img_size.y).getBlocks(loc_size, loc_size),
                 napalm::ImgRegion(loc_size, loc_size),
                 pro_photo_RGB,
                 sRGB_out,
@@ -119,13 +111,11 @@ namespace cvl
                 d_user_curve,
                 d_Final_RGB,
                 int32_t(keeps_hue),
-                d_light,
-                output.first_row,
-                int32_t(output.in_8_bits));
+                d_light);
         else
             m_private->tone_mapping("camera_look_kernel_sRGB")(
                 device_queue_id,
-                napalm::ImgRegion(pro_photo_RGB->img_size.x, pro_photo_RGB->img_size.y).getBlocks(loc_size, loc_size),
+                napalm::ImgRegion(sRGB_out->img_size.x, sRGB_out->img_size.y).getBlocks(loc_size, loc_size),
                 napalm::ImgRegion(loc_size, loc_size),
                 pro_photo_RGB,
                 sRGB_out,
@@ -134,8 +124,6 @@ namespace cvl
                 d_look_stage,
                 d_user_curve,
                 d_Final_RGB,
-                int32_t(keeps_hue),
-                output.first_row,
-                int32_t(output.in_8_bits));
+                int32_t(keeps_hue));
     }
 }

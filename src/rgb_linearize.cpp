@@ -86,6 +86,23 @@ namespace cvl
         }
     }
 
+    void RGBLinearize::linearize(const napalm::Buffer & samples, size_t first_byte, int32_t samples_per_row,
+        napalm::Img & linearized_out, const color::LinearizationInfo & info, napalm::Buffer * lut, bool keep_black)
+    {
+        const float black = keep_black ? 0.0f : blackLevel(info);
+        const float scale = 1.0f / (info.white_level - black);
+        const color::Rect2i & area = info.active_area;
+        const napalm::ImgRegion block(16, 16);
+        const napalm::ImgRegion blocks = napalm::ImgRegion(area.w, area.h).getBlocks(block);
+        const int32_t first = int32_t(first_byte / sizeof(uint16_t));
+        if (lut)
+            m_private->linearize("linearize_samples_with_lut")(0, blocks, block, samples, &linearized_out, first, samples_per_row,
+                black * scale, scale * 65535, lut, int32_t(info.linearization_table.size()), area.x, area.y, area.w, area.h);
+        else
+            m_private->linearize("linearize_samples")(0, blocks, block, samples, &linearized_out, first, samples_per_row,
+                black * scale, scale * 65535, area.x, area.y, area.w, area.h);
+    }
+
     void RGBLinearize::demosaic(
         napalm::Img * linearized_in, 
         napalm::Img * linear_rgb__out, 

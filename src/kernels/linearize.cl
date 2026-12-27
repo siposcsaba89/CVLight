@@ -96,3 +96,45 @@ void linearize_with_lut(
 
 }
 
+// Rounds like the exact division by 65535, which a / does not on every device.
+#define TO_UNORM16 0x1.0001p-16f
+
+// The same for 16-bit samples in a buffer, first is the place of the first one.
+kernel
+void linearize_samples(
+    global const ushort * samples,
+    write_only image2d_t img_out,
+    int first, int samples_per_row,
+    float black_level, float scale,
+    int x, int y,
+    int w, int h)
+{
+    const int i = get_global_id(0);
+    const int j = get_global_id(1);
+    if (i < w && j < h)
+    {
+        const float clr = samples[first + (j + y) * samples_per_row + i + x] * TO_UNORM16 * scale - black_level;
+        write_imagef(img_out, (int2)(i, j), clamp(clr, 0.0f, 1.0f));
+    }
+}
+
+kernel
+void linearize_samples_with_lut(
+    global const ushort * samples,
+    write_only image2d_t img_out,
+    int first, int samples_per_row,
+    float black_level, float scale,
+    global const ushort * lut,
+    int lut_size,
+    int x, int y,
+    int w, int h)
+{
+    const int i = get_global_id(0);
+    const int j = get_global_id(1);
+    if (i < w && j < h)
+    {
+        const int code = min((int)samples[first + (j + y) * samples_per_row + i + x], lut_size - 1);
+        const float clr = lut[code] * TO_UNORM16 * scale - black_level;
+        write_imagef(img_out, (int2)(i, j), clamp(clr, 0.0f, 1.0f));
+    }
+}
