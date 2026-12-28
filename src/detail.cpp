@@ -7,6 +7,7 @@
 #include <napalm/gen/programs/detail.h>
 #include <napalm/gen/programs/detail_dct.h>
 #include <color/mosaic.h>
+#include <strips.h>
 
 namespace cvl
 {
@@ -55,7 +56,7 @@ class Detail::Private
 {
 public:
     explicit Private(napalm::Context & ctx) :
-        ctx(ctx), steps(*napalm::ProgramStore::create(&ctx)), blocks(*napalm::ProgramStore::create(&ctx))
+        ctx(ctx), steps(*napalm::ProgramStore::create(&ctx)), blocks(*napalm::ProgramStore::create(&ctx)), strips(ctx)
     {
     }
 
@@ -186,6 +187,15 @@ public:
         run("detail_colour_change", input->img_size, *images->small_colours, *input, *images->small_kept, *images->small_change);
     }
 
+    void finish(napalm::Img & output, const napalm::Img & colour_change, const napalm::Buffer & noise, float largest, float colour,
+        const std::array<float, 3> & scales, float black)
+    {
+        strips.forEach(output, [&](const napalm::Img & strip, Region size, int32_t first_row) {
+            run("detail_finish", size, strip, output, first_row, colour_change, noise, largest, colour, scales[0], scales[1], scales[2],
+                black);
+        });
+    }
+
     std::array<float, 3> scales() const { return highlights ? clipped_photo.scales() : std::array{1.0f, 1.0f, 1.0f}; }
 
     void setLargest(float brightest)
@@ -200,6 +210,7 @@ public:
     napalm::Context & ctx;
     napalm::gen::detail steps;
     napalm::gen::detail_dct blocks;
+    Strips strips;
     std::optional<Images> images;
     Region photo;
     Region tile;
@@ -373,9 +384,7 @@ void Detail::finish(napalm::Img & output, float black)
 {
     Private & p = *m_private;
     p.finishCoarseColours();
-    const std::array<float, 3> scale = p.scales();
-    p.run("detail_finish", output.img_size, output, output, *p.images->small_change, *p.images->noise, p.largest, p.values.colour,
-        scale[0], scale[1], scale[2], black);
+    p.finish(output, *p.images->small_change, *p.images->noise, p.largest, p.values.colour, p.scales(), black);
 }
 
 Detail::Kept Detail::reserveKept() const
@@ -408,8 +417,7 @@ void Detail::sharpen(const Kept & kept, float sharpening, napalm::Img & output, 
     Private & p = *m_private;
     p.run("detail_sharpen", output.img_size, *kept.brightness, *kept.parts, *kept.colours, output, *kept.weights, GAUSS, sharpening, kept.halo,
         kept.largest);
-    p.run("detail_finish", output.img_size, output, output, *kept.colour_change, *kept.noise, kept.largest, kept.colour, kept.scales[0],
-        kept.scales[1], kept.scales[2], black);
+    p.finish(output, *kept.colour_change, *kept.noise, kept.largest, kept.colour, kept.scales, black);
 }
 
 void Detail::releaseMemory()

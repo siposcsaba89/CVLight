@@ -6,6 +6,7 @@
 #include <Eigen/Dense>
 #include <napalm/gen/programs/highlights.h>
 #include "xtrans_table.h"
+#include <strips.h>
 
 namespace cvl
 {
@@ -73,7 +74,7 @@ std::array<float, 3> Highlights::Photo::scales() const
 class Highlights::Private
 {
 public:
-    explicit Private(napalm::Context & ctx) : ctx(ctx), steps(*napalm::ProgramStore::create(&ctx)) {}
+    explicit Private(napalm::Context & ctx) : ctx(ctx), steps(*napalm::ProgramStore::create(&ctx)), strips(ctx) {}
 
     void repair(const Photo & photo, napalm::Img & output, Region first, const HotPixels & hot_pixels, float scale, float offset,
         bool is_balanced)
@@ -90,6 +91,7 @@ public:
 
     napalm::Context & ctx;
     napalm::gen::highlights steps;
+    Strips strips;
 };
 
 Highlights::Highlights(napalm::Context & ctx) : m_private(std::make_unique<Private>(ctx)) {}
@@ -155,7 +157,9 @@ void Highlights::demosaic(const Photo & photo, napalm::Img & output, RGBLineariz
 void Highlights::markBlown(const Photo & photo, napalm::Img & demosaiced)
 {
     const auto table = xtransTable(photo.mosaic);
-    m_private->steps("highlight_mark")(0, demosaiced.img_size.getBlocks(GROUP, GROUP), Region(GROUP, GROUP), *photo.linear, demosaiced,
-        demosaiced, int32_t(photo.mosaic.pattern), table[0], table[1], table[2], photo.black, CLIPPED);
+    m_private->strips.forEach(demosaiced, [&](const napalm::Img & strip, Region size, int32_t first_row) {
+        m_private->steps("highlight_mark")(0, size.getBlocks(GROUP, GROUP), Region(GROUP, GROUP), *photo.linear, strip, demosaiced,
+            first_row, int32_t(photo.mosaic.pattern), table[0], table[1], table[2], photo.black, CLIPPED);
+    });
 }
 }

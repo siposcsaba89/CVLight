@@ -422,12 +422,14 @@ kernel void detail_sharpen(read_only image2d_t brightness, read_only image2d_t k
     write_imagef(output, place, (float4)(sharpened(p, amount, halo) / largest, at(colours, place).yzw));
 }
 
-/// Turns the stored values into camera colours times red, green and blue, in place. Black is what it stores for black.
-kernel void detail_finish(read_only image2d_t input, write_only image2d_t output, read_only image2d_t change, global const float * noise,
-    float largest, float colour_opacity, float red, float green, float blue, float black)
+/// Turns the stored values into camera colours times red, green and blue. Black is what it stores for black.
+/// The strip is a copy of the photo from the first row on.
+kernel void detail_finish(read_only image2d_t strip, write_only image2d_t photo, int first_row, read_only image2d_t change,
+    global const float * noise, float largest, float colour_opacity, float red, float green, float blue, float black)
 {
-    const int2 place = (int2)(get_global_id(0), get_global_id(1));
-    const float4 stored = at(input, place);
+    const int2 source = (int2)(get_global_id(0), get_global_id(1));
+    const int2 place = source + (int2)(0, first_row);
+    const float4 stored = at(strip, source);
     const float finished = max(stored.x * largest, 0.0f);
     const float root = stored.y * largest;
     float2 difference = (stored.zw - 0.5f) * (4.0f * largest);
@@ -444,5 +446,5 @@ kernel void detail_finish(read_only image2d_t input, write_only image2d_t output
     difference *= 2.0f * sqrt(max(root * root, 0.25f * noise[3]));
     const float own_green = finished * finished - noise[3] - 0.25f * (difference.x + difference.y);
     const float3 colour = (float3)(own_green + difference.x, own_green, own_green + difference.y) / vload3(0, noise) * (float3)(red, green, blue);
-    write_imagef(output, place, (float4)(clamp(black + (1.0f - black) * colour, 0.0f, 1.0f), 1.0f));
+    write_imagef(photo, place, (float4)(clamp(black + (1.0f - black) * colour, 0.0f, 1.0f), 1.0f));
 }

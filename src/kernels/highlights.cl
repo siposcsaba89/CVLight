@@ -223,12 +223,13 @@ kernel void highlight_repair(read_only image2d_t linear_photo, write_only image2
 }
 
 /// The last channel of the demosaiced photo becomes the share of each pixel that has a colour. Where all channels are clipped
-/// it is 0.
-kernel void highlight_mark(read_only image2d_t linear_photo, read_only image2d_t photo, write_only image2d_t output, int pattern,
-    uint table_0, uint table_1, uint table_2, float black, float clipped)
+/// it is 0. The strip is a copy of the photo from the first row on.
+kernel void highlight_mark(read_only image2d_t linear_photo, read_only image2d_t strip, write_only image2d_t photo, int first_row,
+    int pattern, uint table_0, uint table_1, uint table_2, float black, float clipped)
 {
-    const int2 place = (int2)(get_global_id(0), get_global_id(1));
-    const int2 size = get_image_dim(output);
+    const int2 source = (int2)(get_global_id(0), get_global_id(1));
+    const int2 place = source + (int2)(0, first_row);
+    const int2 size = get_image_dim(photo);
     if (place.x >= size.x || place.y >= size.y)
         return;
     const uint table[3] = {table_0, table_1, table_2};
@@ -237,5 +238,5 @@ kernel void highlight_mark(read_only image2d_t linear_photo, read_only image2d_t
     const float3 shares = open / weights;
     const float share = max(shares.x, max(shares.y, shares.z));
     if (share < 1.0f)
-        write_imagef(output, place, (float4)(read_imagef(photo, SAMPLER, place).xyz, share));
+        write_imagef(photo, place, (float4)(read_imagef(strip, SAMPLER, source).xyz, share));
 }

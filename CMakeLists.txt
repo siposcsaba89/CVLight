@@ -40,6 +40,7 @@ set(SRCS
     src/highlights.cpp
     src/light_base.cpp
     src/retouch.cpp
+    src/strips.cpp
     src/rgb_linearize.cpp
     src/hue_sat_map_correction.cpp
     src/tone_mapping.cpp
@@ -58,6 +59,7 @@ set (PROGRAMS
     src/kernels/spirv/highlights.spv
     src/kernels/spirv/light_base.spv
     src/kernels/spirv/retouch.spv
+    src/kernels/spirv/strips.spv
     src/kernels/spirv/linearize.spv
     src/kernels/spirv/kernel_histogram.spv
     src/kernels/spirv/hsv_map_correct.spv
@@ -116,6 +118,8 @@ target_include_directories(${PROJECT_NAME}
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<BUILD_INTERFACE:${CMAKE_BINARY_DIR}/gen>
         $<INSTALL_INTERFACE:include/${PROJECT_NAME}>
+    PRIVATE
+        src
 )
 
 include(CMakePackageConfigHelpers)
