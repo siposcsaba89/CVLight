@@ -30,6 +30,8 @@ namespace cvl
             float brightest = 1.0f; /// where the sensor clips, from black as 0 to white as 1
             std::array<float, 3> multipliers{1.0f, 1.0f, 1.0f}; /// make white neutral, the largest is 1
             const Areas * areas = nullptr; /// from findAreas()
+            float noise_scale = 0.0f; /// see DemosaicSettings
+            float noise_offset = 0.0f;
 
             /// Multiplied by them, the brightest rebuilt colours are 1.
             std::array<float, 3> scales() const;

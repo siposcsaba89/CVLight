@@ -22,7 +22,8 @@ constant sampler_t SAMPLER = CLK_NORMALIZED_COORDS_FALSE | CLK_ADDRESS_CLAMP_TO_
 #define OWN_COLOUR_SHARE (1.0f / 3.0f)
 #define COLOUR_SIGMA 1.6f
 #define COLOUR_STRETCH 2.0f
-#define GREEN_NOISE 0.02f
+#define SIMILAR_GREEN 4.0f // in standard deviations of the noise
+#define SMALLEST_NOISE 1e-4f
 #define SECOND_GREEN_SHARE 0.6f
 
 /// Outside of the photo the nearest place with the same colour, so that the pattern goes on.
@@ -118,47 +119,49 @@ typedef struct
     float2 sums, weights; // of red - green and blue - green
 } Differences;
 
-INLINE void addDifference(Differences * found, float value, float green, float middle, uint colour, float weight)
+INLINE void addDifference(Differences * found, float value, float green, float middle, float noise, uint colour, float weight)
 {
-    const float share = weight / (GREEN_NOISE + fabs(green - middle));
+    const float share = weight / (noise + fabs(green - middle));
     const float2 shares = (float2)(colour == 0 ? share : 0.0f, colour == 2 ? share : 0.0f);
     found->sums += shares * (value - green);
     found->weights += shares;
 }
 
-INLINE void addRow(Differences * found, local const float * mosaic, local const float * green, uint line, float middle, float weight,
+INLINE void addRow(Differences * found, local const float * mosaic, local const float * green, uint line, float middle, float noise, float weight,
     float beside, float behind)
 {
-    addDifference(found, mosaic[0], green[0], middle, colourIn(line, 0), weight * behind);
-    addDifference(found, mosaic[1], green[1], middle, colourIn(line, 1), weight * beside);
-    addDifference(found, mosaic[2], green[2], middle, colourIn(line, 2), weight);
-    addDifference(found, mosaic[3], green[3], middle, colourIn(line, 3), weight * beside);
-    addDifference(found, mosaic[4], green[4], middle, colourIn(line, 4), weight * behind);
+    addDifference(found, mosaic[0], green[0], middle, noise, colourIn(line, 0), weight * behind);
+    addDifference(found, mosaic[1], green[1], middle, noise, colourIn(line, 1), weight * beside);
+    addDifference(found, mosaic[2], green[2], middle, noise, colourIn(line, 2), weight);
+    addDifference(found, mosaic[3], green[3], middle, noise, colourIn(line, 3), weight * beside);
+    addDifference(found, mosaic[4], green[4], middle, noise, colourIn(line, 4), weight * behind);
 }
 
 /// Red - green and blue - green at a place, as the mean of the known ones in 5 x 5 pixels.
-INLINE float2 differencesAt(local const float * mosaic, local const float * green, local const uint * lines, int2 place, int2 phase, float share)
+INLINE float2 differencesAt(local const float * mosaic, local const float * green, local const uint * lines, int2 place, int2 phase, float share,
+    float noise_scale, float noise_offset)
 {
     const float2 stretched = mix((float2)(COLOUR_STRETCH, 1.0f / COLOUR_STRETCH), (float2)(1.0f / COLOUR_STRETCH, COLOUR_STRETCH), share);
     const float2 beside = exp(-stretched / (2.0f * COLOUR_SIGMA * COLOUR_SIGMA));
     const float2 behind = beside * beside * beside * beside;
     const float middle = green[greenIndex(place)];
+    const float noise = SMALLEST_NOISE + SIMILAR_GREEN * sqrt(noise_scale * max(middle, 0.0f) + noise_offset);
     const int shift = 2 * ((phase.x + place.x - 2) % PERIOD), row = phase.y + place.y;
     local const float * values = mosaic + place.y * TILE + place.x - 2;
     local const float * greens = green + greenIndex(place) - 2;
     Differences found = {0.0f, 0.0f};
-    addRow(&found, values - 2 * TILE, greens - 2 * GREENS, lines[(row - 2) % PERIOD] >> shift, middle, behind.y, beside.x, behind.x);
-    addRow(&found, values - TILE, greens - GREENS, lines[(row - 1) % PERIOD] >> shift, middle, beside.y, beside.x, behind.x);
-    addRow(&found, values, greens, lines[row % PERIOD] >> shift, middle, 1.0f, beside.x, behind.x);
-    addRow(&found, values + TILE, greens + GREENS, lines[(row + 1) % PERIOD] >> shift, middle, beside.y, beside.x, behind.x);
-    addRow(&found, values + 2 * TILE, greens + 2 * GREENS, lines[(row + 2) % PERIOD] >> shift, middle, behind.y, beside.x, behind.x);
+    addRow(&found, values - 2 * TILE, greens - 2 * GREENS, lines[(row - 2) % PERIOD] >> shift, middle, noise, behind.y, beside.x, behind.x);
+    addRow(&found, values - TILE, greens - GREENS, lines[(row - 1) % PERIOD] >> shift, middle, noise, beside.y, beside.x, behind.x);
+    addRow(&found, values, greens, lines[row % PERIOD] >> shift, middle, noise, 1.0f, beside.x, behind.x);
+    addRow(&found, values + TILE, greens + GREENS, lines[(row + 1) % PERIOD] >> shift, middle, noise, beside.y, beside.x, behind.x);
+    addRow(&found, values + 2 * TILE, greens + 2 * GREENS, lines[(row + 2) % PERIOD] >> shift, middle, noise, behind.y, beside.x, behind.x);
     return found.sums / found.weights;
 }
 
-/// The input is part of a photo or a whole one, the table starts at its first pixel. The largest multiplier is 1.
+/// The input is part of a photo or a whole one, the table starts at its first pixel. The largest multiplier is 1. The noise is that of green after its multiplier.
 kernel __attribute__((reqd_work_group_size(GROUP, GROUP, 1)))
-void demosaic_xtrans(read_only image2d_t input, write_only image2d_t output, uint table_0, uint table_1, uint table_2, int width, int height,
-    float black, float white, float brightest, float red, float green, float blue, float lowest, float highest, float output_black)
+void demosaic_xtrans(read_only image2d_t input, write_only image2d_t output, uint table_0, uint table_1, uint table_2, float noise_scale, float noise_offset,
+    int width, int height, float black, float white, float brightest, float red, float green, float blue, float lowest, float highest, float output_black)
 {
     local float mosaic[TILE * TILE];
     local float changes[2][LINES * GREENS]; // along the rows and along the columns, later the second green
@@ -233,7 +236,7 @@ void demosaic_xtrans(read_only image2d_t input, write_only image2d_t output, uin
         float value = first_green[index];
         if (colour != GREEN)
         {
-            const float2 differences = differencesAt(mosaic, first_green, lines, place, phase, shares[index]);
+            const float2 differences = differencesAt(mosaic, first_green, lines, place, phase, shares[index], noise_scale, noise_offset);
             value = mix(value, mosaic[place.y * TILE + place.x] - (colour == 0 ? differences.x : differences.y), SECOND_GREEN_SHARE);
         }
         second_green[index] = value;
@@ -246,7 +249,7 @@ void demosaic_xtrans(read_only image2d_t input, write_only image2d_t output, uin
     const int2 place = (int2)(get_local_id(0), get_local_id(1)) + HALO;
     const uint colour = colourIn(lines[(phase.y + place.y) % PERIOD], (phase.x + place.x) % PERIOD);
     const float own = mosaic[place.y * TILE + place.x], own_green = second_green[greenIndex(place)];
-    const float2 others = own_green + differencesAt(mosaic, second_green, lines, place, phase, shares[greenIndex(place)]);
+    const float2 others = own_green + differencesAt(mosaic, second_green, lines, place, phase, shares[greenIndex(place)], noise_scale, noise_offset);
     const float3 result = (float3)(colour == 0 ? own : others.x, own_green, colour == 2 ? own : others.y);
     write_imagef(output, pixel, (float4)(clamp(output_black + (1.0f - output_black) * result / (float3)(red, green, blue), lowest, highest), 1.0f));
 }

@@ -323,7 +323,7 @@ void Detail::Private::calculateTile(const Part & part, const napalm::Img & linea
             noise.scale, noise.offset, values.hot_pixel_limit);
     const float strongest = std::ranges::max(noise.multipliers);
     const float brightest = highlights ? clipped_photo.brightest : 1.0f;
-    DemosaicSettings settings{.brightest = -NOTHING, .lowest = NOTHING, .highest = -NOTHING};
+    DemosaicSettings settings{.brightest = -NOTHING, .lowest = NOTHING, .highest = -NOTHING, .noise_scale = noise.scale, .noise_offset = noise.offset};
     std::ranges::transform(noise.multipliers, settings.multipliers.begin(), [&](float value) { return value / (strongest * brightest); });
     demosaic.demosaic(images->mosaic.get(), images->colours.get(), color::startingAt(mosaic, first.x - MARGIN, first.y - MARGIN), settings);
 

@@ -158,7 +158,9 @@ namespace cvl
         if (mosaic_info.pattern == color::MosaicInfo::PATTERN_XTRANS)
         {
             const auto table = xtransTable(mosaic_info);
-            run(m_private->demosaic_xtrans("demosaic_xtrans"), table[0], table[1], table[2]);
+            const float green = settings.multipliers[1];
+            run(m_private->demosaic_xtrans("demosaic_xtrans"), table[0], table[1], table[2],
+                settings.noise_scale * green, settings.noise_offset * green * green);
         }
         else
             run(m_private->demosaic("dfpd_demosaic_image_image_avalue_kernel"), int32_t(mosaic_info.pattern));

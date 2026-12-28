@@ -17,6 +17,9 @@ namespace cvl
         float lowest = 0.0f; /// the output is cut here and at the highest value
         float highest = 1.0f;
         float output_black = 0.0f; /// value of black in the output, white is 1
+        /// The variance of a value x of the input, from black to white as 0 to 1, is noise_scale * x + noise_offset. For X-Trans.
+        float noise_scale = 0.0f;
+        float noise_offset = 0.0f;
     };
 
     class RGBLinearize

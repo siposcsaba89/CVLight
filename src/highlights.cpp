@@ -175,7 +175,9 @@ void Highlights::demosaic(const Photo & photo, napalm::Img & output, RGBLineariz
     const std::unique_ptr<napalm::Img> balanced(m_private->ctx.createImg(
         napalm::ImgFormat(napalm::IMG_CHANNEL_FORMAT_R, napalm::DATA_TYPE_UNORM_INT16), photo.linear->img_size));
     m_private->repair(photo, *balanced, Region(0, 0), {}, RANGE_16_BIT, BLACK_16_BIT, true);
-    demosaic.demosaic(balanced.get(), &output, photo.mosaic, {.black = BLACK_16_BIT, .output_black = output_black});
+    const float green = photo.multipliers[1] / photo.brightest;
+    demosaic.demosaic(balanced.get(), &output, photo.mosaic, {.black = BLACK_16_BIT, .output_black = output_black,
+        .noise_scale = photo.noise_scale * green, .noise_offset = photo.noise_offset * green * green});
     m_private->ctx.finish(0);
 }
 
