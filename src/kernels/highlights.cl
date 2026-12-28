@@ -137,10 +137,16 @@ INLINE float2 coloursAt(global const float * colours, int columns, int rows, int
         mix(vload2(last.y * columns + first.x, colours), vload2(last.y * columns + last.x, colours), share.x), share.y);
 }
 
+/// Instead of arrays, with which the driver of the Adreno 830 fails to compile highlight_repair or gives wrong pictures.
+INLINE float channelOf(float3 colour, int channel)
+{
+    return channel == 0 ? colour.x : channel == 1 ? colour.y : colour.z;
+}
+
 /// For each channel the weights of the pixels around, the sums of their values and the weights of those that are not clipped.
 /// Bright neighbours count more, because dark ones belong to something else than this pixel.
 INLINE void addAround(read_only image2d_t linear_photo, int x, int y, int width, int height, int pattern, const uint * table,
-    float black, float clipped, float * weights, float * sums, float * open)
+    float black, float clipped, float3 * weights, float3 * sums, float3 * open)
 {
     for (int i = 0; i < 25; ++i)
     {
@@ -149,9 +155,10 @@ INLINE void addAround(read_only image2d_t linear_photo, int x, int y, int width,
         const int channel = pattern == XTRANS ? xtransChannelAt(column, row, table) : channelAt(column, row, pattern);
         const float value = max(rawAt(linear_photo, column, row, black), 1e-4f);
         const float weight = value * value * value * exp(-0.5f * (float)(right * right + down * down));
-        weights[channel] += weight;
-        sums[channel] += weight * value;
-        open[channel] += value < clipped ? weight : 0.0f;
+        const float3 added = select((float3)(0.0f), (float3)(weight), channel == (int3)(0, 1, 2));
+        *weights += added;
+        *sums += added * value;
+        *open += value < clipped ? added : (float3)(0.0f);
     }
 }
 
@@ -166,12 +173,12 @@ kernel void highlight_repair(read_only image2d_t linear_photo, write_only image2
     if (place.x >= size.x || place.y >= size.y)
         return;
     const int x = place.x + first_x, y = place.y + first_y;
-    const float multipliers[3] = {red, green, blue};
+    const float3 multipliers = (float3)(red, green, blue);
     const uint table[3] = {table_0, table_1, table_2};
     const bool is_xtrans = pattern == XTRANS;
     const int2 source = (int2)(inside(x, width, pattern), inside(y, height, pattern));
     const int channel = is_xtrans ? xtransChannelAt(source.x, source.y, table) : channelAt(source.x, source.y, pattern);
-    const float multiplier = multipliers[channel];
+    const float multiplier = channelOf(multipliers, channel);
     float own = rawAt(linear_photo, source.x, source.y, black);
     if (limit > 0.0f)
     {
@@ -190,25 +197,26 @@ kernel void highlight_repair(read_only image2d_t linear_photo, write_only image2
     float balanced = own * multiplier;
     if (own >= clipped)
     {
-        float weights[3] = {0.0f, 0.0f, 0.0f}, sums[3] = {0.0f, 0.0f, 0.0f}, open[3] = {0.0f, 0.0f, 0.0f};
-        addAround(linear_photo, x, y, width, height, pattern, table, black, clipped, weights, sums, open);
+        float3 weights = 0.0f, sums = 0.0f, open = 0.0f;
+        addAround(linear_photo, x, y, width, height, pattern, table, black, clipped, &weights, &sums, &open);
         const int a = channel == 0 ? 1 : 0, b = channel == 2 ? 1 : 2;
-        const float raw_a = sums[a] / weights[a], raw_b = sums[b] / weights[b];
-        const float open_a = open[a] / weights[a], open_b = open[b] / weights[b];
-        const float log_a = log(raw_a * multipliers[a]), log_b = log(raw_b * multipliers[b]);
+        const float raw_a = channelOf(sums, a) / channelOf(weights, a), raw_b = channelOf(sums, b) / channelOf(weights, b);
+        const float open_a = channelOf(open, a) / channelOf(weights, a), open_b = channelOf(open, b) / channelOf(weights, b);
+        const float log_a = log(raw_a * channelOf(multipliers, a)), log_b = log(raw_b * channelOf(multipliers, b));
 
         const float2 around = coloursAt(colours, columns, rows, x, y);
-        const float usual[3] = {0.0f, around.x, around.y};
+        const float3 usual = (float3)(0.0f, around);
+        const float usual_own = channelOf(usual, channel), usual_a = channelOf(usual, a), usual_b = channelOf(usual, b);
         // With two known channels their ratio tells how much of the usual colour is here. One channel cannot tell it, so
         // the colour fades to neutral while the last channel comes close to clipping.
-        const float usual_ratio = usual[b] - usual[a];
+        const float usual_ratio = usual_b - usual_a;
         const float known_share = clamp(((log_b - log_a) * usual_ratio + 0.01f) / (usual_ratio * usual_ratio + 0.01f), 0.0f, 1.0f);
         const float fade = 1.0f - smoothstep(0.4f, 1.0f, open_a > open_b ? raw_a : raw_b);
         const float share = mix(fade, known_share, min(open_a, open_b));
 
         const float known = max(open_a, open_b);
-        const float estimate = known > 0.0f ? exp((open_a * (log_a + share * (usual[channel] - usual[a])) +
-            open_b * (log_b + share * (usual[channel] - usual[b]))) / (open_a + open_b)) : 1.0f;
+        const float estimate = known > 0.0f ? exp((open_a * (log_a + share * (usual_own - usual_a)) +
+            open_b * (log_b + share * (usual_own - usual_b))) / (open_a + open_b)) : 1.0f;
         balanced = clamp(mix(1.0f, estimate, known), min(balanced, 1.0f), 1.0f);
     }
     write_imagef(output, place, (is_balanced ? balanced : balanced / multiplier) * scale + offset);
@@ -224,9 +232,10 @@ kernel void highlight_mark(read_only image2d_t linear_photo, read_only image2d_t
     if (place.x >= size.x || place.y >= size.y)
         return;
     const uint table[3] = {table_0, table_1, table_2};
-    float weights[3] = {0.0f, 0.0f, 0.0f}, sums[3] = {0.0f, 0.0f, 0.0f}, open[3] = {0.0f, 0.0f, 0.0f};
-    addAround(linear_photo, place.x, place.y, size.x, size.y, pattern, table, black, clipped, weights, sums, open);
-    const float share = max(open[0] / weights[0], max(open[1] / weights[1], open[2] / weights[2]));
+    float3 weights = 0.0f, sums = 0.0f, open = 0.0f;
+    addAround(linear_photo, place.x, place.y, size.x, size.y, pattern, table, black, clipped, &weights, &sums, &open);
+    const float3 shares = open / weights;
+    const float share = max(shares.x, max(shares.y, shares.z));
     if (share < 1.0f)
         write_imagef(output, place, (float4)(read_imagef(photo, SAMPLER, place).xyz, share));
 }

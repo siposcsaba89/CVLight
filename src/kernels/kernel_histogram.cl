@@ -193,13 +193,11 @@ void histogram_image_rgba_unorm8(image2d_t img, int num_pixels_per_workitem, glo
             float4 clr = read_imagef(img, 
                 (int2)(idx, first_row + y));
     
-            uchar   indx_x, indx_y, indx_z;
-            indx_x = convert_uchar_sat_rte(clr.x * 255.0f);
-            indx_y = convert_uchar_sat_rte(clr.y * 255.0f);
-            indx_z = convert_uchar_sat_rte(clr.z * 255.0f);
-            atom_inc(&tmp_histogram[indx_x]);
-            atom_inc(&tmp_histogram[256+(uint)indx_y]);
-            atom_inc(&tmp_histogram[512+(uint)indx_z]);
+            // no numbers of 8 bits, with which the driver of the Adreno 830 counts in the wrong channel
+            const int3 bins = convert_int3(rint(clamp(clr.xyz, 0.0f, 1.0f) * 255.0f));
+            atom_inc(&tmp_histogram[bins.x]);
+            atom_inc(&tmp_histogram[256 + bins.y]);
+            atom_inc(&tmp_histogram[512 + bins.z]);
         }
     }
     
