@@ -328,7 +328,8 @@ inline float4 readCubic(read_only image2d_t img, const global float * camera_whi
 
 #define IS_MOVED 9
 #define IS_BRIGHTENED 10
-#define LENS 11
+#define GAIN_MAP 11
+#define LENS 12
 #define SCALE_TERMS 7
 
 // By how much a scale is above or below 1.
@@ -341,11 +342,12 @@ inline float radialChange(const global float * terms, const float distance)
     return sum;
 }
 
-// T: the matrix to the photo, then 1 when the lens moves the colours or 0, then 1 when it darkens the corners or 0. If one
-// of them is 1, it goes on in pixels of the photo with:
+// T: the matrix to the photo, then 1 when the lens moves the colours or 0, then 1 when it darkens the corners or 0, then where in
+// T the gain map starts or 0. If one of them is not 0, it goes on in pixels of the photo with:
 // distortion: centre x and y, 1 / unit, terms
 // fringes: centre x and y, 1 / unit, terms of red, x and y by which all of red is moved, the same for blue
 // vignetting: centre x and y, 1 / unit, terms of the light that is left
+// gain map: its grid, see gridPlace, then red, green and blue for each point
 __attribute__((always_inline))
 inline float4 readPhoto(
     read_only image2d_t img,
@@ -483,6 +485,32 @@ inline float readBase(read_only image2d_t light_base, const global float * base,
     return root * root * base[BASE_BRIGHTNESS];
 }
 
+// The numbers of a grid: columns, rows, place x and y of its first point, points per pixel in x and y. The result is the point
+// up and left, and the shares of the next ones.
+#define GRID_NUMBERS 6
+__attribute__((always_inline))
+inline float4 gridPlace(const global float * grid, const float2 place)
+{
+    const float2 last = (float2)(grid[0], grid[1]) - 1.0f;
+    const float2 position = clamp((place - (float2)(grid[2], grid[3])) * (float2)(grid[4], grid[5]), (float2)(0.0f), last);
+    const float2 corner = floor(position);
+    return (float4)(corner, position - corner);
+}
+
+__attribute__((always_inline))
+inline float3 mappedGain(const global float * grid, const float2 place)
+{
+    const float4 found = gridPlace(grid, place);
+    const int columns = (int)grid[0];
+    const int x = (int)found.x, y = (int)found.y;
+    const int right = min(x + 1, columns - 1), below = min(y + 1, (int)grid[1] - 1);
+    const global float * gains = grid + GRID_NUMBERS;
+    return mix(
+        mix(vload3(y * columns + x, gains), vload3(y * columns + right, gains), found.z),
+        mix(vload3(below * columns + x, gains), vload3(below * columns + right, gains), found.z),
+        found.w);
+}
+
 // Never darker, so blown-out areas stay white. The last number is the brightness of the area around, or 1.
 __attribute__((always_inline))
 inline float4 readCorrected(
@@ -503,6 +531,16 @@ inline float4 readCorrected(
         rgb.xyz *= gain;
         if (base[0] != 0.0f)
             rgb.w *= gain;
+    }
+    if (T[GAIN_MAP] != 0.0f)
+    {
+        float3 gain = mappedGain(T + (int)T[GAIN_MAP], placeOfGreen(T, x, y));
+        // blown areas are neutral and stay so
+        const float3 share = rgb.xyz / vload3(0, camera_white);
+        gain = mix(gain, (float3)(gain.y), smoothstep(0.95f, 1.0f, min(share.x, min(share.y, share.z))));
+        rgb.xyz *= gain;
+        if (base[0] != 0.0f)
+            rgb.w *= gain.y;
     }
     return rgb;
 }
