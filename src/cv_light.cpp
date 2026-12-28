@@ -3,7 +3,6 @@
 #include <CVLight/cv_light.h>
 #include <napalm/gen/programs/convolv.h>
 #include <napalm/gen/programs/demosaic_dfpd.h>
-#include <napalm/gen/programs/linearize.h>
 
 namespace cvl
 {
@@ -85,51 +84,5 @@ void convolv(napalm::Context * ctx, const napalm::Img * input, napalm::Img * out
 // arguments to the 5-argument dfpd_demosaic_image_image_avalue_kernel. Demosaicing is
 // done by cvl::RGBLinearize::demosaic (rgb_linearize.cpp).
 
-void linerize(napalm::Context * ctx, const napalm::Img * input,
-    napalm::Img * output,
-    const color::LinearizationInfo & linearize_info,
-    napalm::Buffer * lut)
-{
-    float black_level = linearize_info.black_delta_h + linearize_info.black_delta_v +
-        linearize_info.black_level;
-    float scale = 1.0f / (linearize_info.white_level - black_level);
-
-    black_level *= scale;
-
-    // the kernels read the raw image as UNORM, so rescale by the max code of the input
-    // type (same as RGBLinearize::linearize)
-    const int bit_size = napalm::bitSize(input->format.data_type);
-    const int32_t max_val = ((1 << bit_size) - 1);
-    scale *= max_val;
-
-    napalm::gen::linearize linearize(*napalm::ProgramStore::create(ctx));
-    int32_t w = linearize_info.active_area.w;
-    int32_t h = linearize_info.active_area.h;
-    const int loc_size_x = 16;
-    const int loc_size_y = 16; 
-    
-    if (lut) 
-    {
-        linearize("linearize_with_lut")(0,
-            napalm::ImgRegion(w, h).getBlocks(loc_size_x, loc_size_y),
-            napalm::ImgRegion(loc_size_x, loc_size_y),
-            input, output, black_level, scale,
-            lut,
-            int32_t(linearize_info.linearization_table.size()),
-            linearize_info.active_area.x, linearize_info.active_area.y,
-            linearize_info.active_area.w, linearize_info.active_area.h,
-            max_val);
-
-    }
-    else
-    {
-        linearize("linearize")(0,
-            napalm::ImgRegion(w, h).getBlocks(loc_size_x, loc_size_y),
-            napalm::ImgRegion(loc_size_x, loc_size_y),
-            input, output, black_level, scale,
-            linearize_info.active_area.x, linearize_info.active_area.y,
-            linearize_info.active_area.w, linearize_info.active_area.h);
-    }
-}
 }
 

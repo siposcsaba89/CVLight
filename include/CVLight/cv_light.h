@@ -12,9 +12,4 @@ void convolv(napalm::Context * ctx, const napalm::Buffer * input, napalm::Buffer
              const napalm::Buffer * kernel_data, int k_width, int k_height, int stream_idx = 0);
 void convolv(napalm::Context * ctx, const napalm::Img * input, napalm::Img * output,
              const napalm::Buffer * kernel_data, int k_width, int k_height, int stream_idx = 0);
-
-void linerize(napalm::Context * ctx, const napalm::Img * input,
-              napalm::Img * output,
-              const color::LinearizationInfo & linearize_info,
-              napalm::Buffer * lut);
 }

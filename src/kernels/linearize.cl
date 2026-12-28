@@ -1,7 +1,15 @@
-
+/// The offsets of the repeating pattern, then of the columns, then of the rows.
+inline __attribute__((always_inline)) float blackOffsetAt(global const float * offsets, int pattern_columns, int pattern_rows, int columns,
+    int column, int row)
+{
+    const int of_columns = pattern_columns * pattern_rows;
+    return offsets[row % pattern_rows * pattern_columns + column % pattern_columns] + offsets[of_columns + column] +
+        offsets[of_columns + columns + row];
+}
 
 kernel
-void linearize(read_only image2d_t img,write_only image2d_t img_out, float black_level, float scale, 
+void linearize(read_only image2d_t img,write_only image2d_t img_out, float black_level, float scale,
+        global const float * black_offsets, int pattern_columns, int pattern_rows,
         int x, int y, 
         int w, int h)
 {
@@ -10,7 +18,8 @@ void linearize(read_only image2d_t img,write_only image2d_t img_out, float black
     if (i < x + w && j < y + h)
     {
         const sampler_t img_sampler = CLK_NORMALIZED_COORDS_FALSE | CLK_ADDRESS_CLAMP_TO_EDGE | CLK_FILTER_NEAREST;
-        float clr = read_imagef(img, img_sampler, (float2)(i, j)).x * scale - black_level;
+        float clr = read_imagef(img, img_sampler, (float2)(i, j)).x * scale - black_level -
+            blackOffsetAt(black_offsets, pattern_columns, pattern_rows, w, i - x, j - y);
         write_imagef(img_out, (int2)(i - x, j - y), clamp(clr, 0.0f, 1.0f));
     }
     
@@ -70,6 +79,7 @@ void linearize_with_lut(
     read_only image2d_t img, 
     write_only image2d_t img_out,
     float black_level, float scale,
+    global const float * black_offsets, int pattern_columns, int pattern_rows,
     global ushort * lut,
     int lut_size,
     int x, int y,
@@ -90,7 +100,8 @@ void linearize_with_lut(
         orig_c = clamp(orig_c, 0, lut_size - 1);
 
         float orig_color = lut[orig_c] / (float)max_val;
-        float clr = orig_color * scale - black_level;
+        float clr = orig_color * scale - black_level -
+            blackOffsetAt(black_offsets, pattern_columns, pattern_rows, w, i - x, j - y);
         write_imagef(img_out, (int2)(i - x, j - y), clamp(clr, 0.0f, 1.0f));
     }
 
@@ -106,6 +117,7 @@ void linearize_samples(
     write_only image2d_t img_out,
     int first, int samples_per_row,
     float black_level, float scale,
+    global const float * black_offsets, int pattern_columns, int pattern_rows,
     int x, int y,
     int w, int h)
 {
@@ -113,7 +125,8 @@ void linearize_samples(
     const int j = get_global_id(1);
     if (i < w && j < h)
     {
-        const float clr = samples[first + (j + y) * samples_per_row + i + x] * TO_UNORM16 * scale - black_level;
+        const float clr = samples[first + (j + y) * samples_per_row + i + x] * TO_UNORM16 * scale - black_level -
+            blackOffsetAt(black_offsets, pattern_columns, pattern_rows, w, i, j);
         write_imagef(img_out, (int2)(i, j), clamp(clr, 0.0f, 1.0f));
     }
 }
@@ -124,6 +137,7 @@ void linearize_samples_with_lut(
     write_only image2d_t img_out,
     int first, int samples_per_row,
     float black_level, float scale,
+    global const float * black_offsets, int pattern_columns, int pattern_rows,
     global const ushort * lut,
     int lut_size,
     int x, int y,
@@ -134,7 +148,8 @@ void linearize_samples_with_lut(
     if (i < w && j < h)
     {
         const int code = min((int)samples[first + (j + y) * samples_per_row + i + x], lut_size - 1);
-        const float clr = lut[code] * TO_UNORM16 * scale - black_level;
+        const float clr = lut[code] * TO_UNORM16 * scale - black_level -
+            blackOffsetAt(black_offsets, pattern_columns, pattern_rows, w, i, j);
         write_imagef(img_out, (int2)(i, j), clamp(clr, 0.0f, 1.0f));
     }
 }

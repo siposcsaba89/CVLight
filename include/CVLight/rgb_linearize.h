@@ -18,9 +18,6 @@ namespace cvl
         float highest = 1.0f;
     };
 
-    /// Black in the output of RGBLinearize::linearize with keep_black.
-    float keptBlack(const color::LinearizationInfo & info);
-
     class RGBLinearize
     {
     public:
@@ -28,13 +25,13 @@ namespace cvl
         RGBLinearize(const RGBLinearize &) = delete;
         RGBLinearize & operator =(const RGBLinearize &) = delete;
         ~RGBLinearize();
-        /// linearize raw camera bayer data
+        /// linearize raw camera bayer data. All samples get the same black, before anything is cut
         void linearize(
             const napalm::Img * input, /// raw camera data
             napalm::Img * linearized_out, /// linearized output
             const color::LinearizationInfo & linearize_info,
             napalm::Buffer * lut = nullptr, /// lut can be nullptr
-            bool keep_black = false, /// only divide by the white level, so that no value below black is lost
+            bool keep_black = false, /// only divide by the white level without the largest offset of the black, so that no value below black is lost
             int32_t device_queue_id = 0);
         /// The same for 16-bit samples, whose rows follow each other in the buffer.
         void linearize(const napalm::Buffer & samples, size_t first_byte, int32_t samples_per_row, napalm::Img & linearized_out,
