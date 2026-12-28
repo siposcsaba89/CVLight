@@ -199,31 +199,41 @@ inline float2 convertToPreview(const global float * d_T_Sensor_Preview,
     return ret;
 }
 
-// What the picture shows as white, then 1 to keep the hue of brighter colours or 0 to clip each channel by itself. With
-// the hue, a colour above white loses saturation instead of brightness, and slowly enough that no edge becomes visible.
+// What the picture shows as white, then 1 to keep the hue of brighter colours, or 0 to clip each channel by itself, or minus the
+// share of colours that become white where a channel is cut. With the hue, a colour above white loses saturation instead of
+// brightness, and slowly enough that no edge becomes visible.
 #define FADE_TO_WHITE 4.0f
+__attribute__((always_inline))
+inline float3 whitened(const float3 colour, const float highest, const float least)
+{
+    const float3 weights = (float3)(0.25f, 0.5f, 0.25f);
+    const float brightness = dot(colour, weights);
+    const float darker = brightness / highest;
+    const float as_bright = brightness >= 1.0f ? 1.0f : (brightness - darker) / (1.0f - darker);
+    const float neutral = max(min(as_bright, 1.0f - exp(FADE_TO_WHITE * (1.0f - highest))), least);
+    return mix(colour / highest, (float3)(1.0f), neutral);
+}
+
 __attribute__((always_inline))
 inline float4 clipToWhite(const global float * camera_white, float4 rgb)
 {
-    if (camera_white[3] != 0.0f)
+    const float3 white = vload3(0, camera_white);
+    const float3 colour = rgb.xyz / white;
+    const float highest = max(colour.x, max(colour.y, colour.z));
+    if (camera_white[3] > 0.0f)
     {
-        const float3 white = vload3(0, camera_white);
-        const float3 colour = rgb.xyz / white;
-        const float highest = max(colour.x, max(colour.y, colour.z));
-        if (highest <= 1.0f)
-            return rgb;
-        const float3 weights = (float3)(0.25f, 0.5f, 0.25f);
-        const float brightness = dot(colour, weights);
-        const float darker = brightness / highest;
-        const float as_bright = brightness >= 1.0f ? 1.0f : (brightness - darker) / (1.0f - darker);
-        const float neutral = min(as_bright, 1.0f - exp(FADE_TO_WHITE * (1.0f - highest)));
-        rgb.xyz = mix(colour / highest, (float3)(1.0f), neutral) * white;
+        if (highest > 1.0f)
+            rgb.xyz = whitened(colour, highest, 0.0f) * white;
         return rgb;
     }
-    rgb.x = min(rgb.x, camera_white[0]);
-    rgb.y = min(rgb.y, camera_white[1]);
-    rgb.z = min(rgb.z, camera_white[2]);
-    return rgb;
+    const float3 cut = min(rgb.xyz, white);
+    if (camera_white[3] == 0.0f || highest <= 1.0f)
+        return (float4)(cut, rgb.w);
+    // A channel that the sensor has clipped was brighter, so it is at least as bright as the other two on average.
+    const float3 clipped = smoothstep(0.95f, 0.99f, rgb.xyz);
+    const float3 brighter = mix(colour, max(colour, 0.5f * (colour.yzx + colour.zxy)), clipped);
+    const float3 kept = whitened(brighter, max(brighter.x, max(brighter.y, brighter.z)), min(clipped.x, min(clipped.y, clipped.z)));
+    return (float4)(mix(cut, kept * white, -camera_white[3]), rgb.w);
 }
 
 // A colour of the photo from its stored value. The last channel is the share of the pixel that has a colour. In the rest every
