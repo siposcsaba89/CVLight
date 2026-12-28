@@ -47,6 +47,9 @@ namespace cvl
             const color::MosaicInfo & mosaic_info,
             const DemosaicSettings & settings = {},
             int32_t device_queue_id = 0);
+        /// For photos that have three colours for each pixel already: the part that starts at the first pixel, with the size of the
+        /// output. Outside of the photo it is mirrored.
+        void copyColours(const napalm::Img & photo, napalm::Img & output, napalm::ImgRegion first);
     private:
         class Private;
         std::unique_ptr<Private> m_private;

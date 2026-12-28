@@ -152,6 +152,8 @@ public:
         Region first, size;
     };
 
+    void demosaicPart(Region first, const napalm::Img & linear, float black, float white, const color::MosaicInfo & mosaic,
+        RGBLinearize & demosaic);
     /// Everything of a tile but the last step, store().
     void calculateTile(const Part & part, const napalm::Img & linear, float black, float white, const color::MosaicInfo & mosaic,
         RGBLinearize & demosaic);
@@ -306,12 +308,13 @@ int32_t Detail::tileCount() const
     return m_private->photo.getBlocks(m_private->tile).area();
 }
 
-void Detail::Private::calculateTile(const Part & part, const napalm::Img & linear, float black, float white, const color::MosaicInfo & mosaic,
+void Detail::Private::demosaicPart(Region first, const napalm::Img & linear, float black, float white, const color::MosaicInfo & mosaic,
     RGBLinearize & demosaic)
 {
-    const Region full = images->mosaic->img_size;
-    const auto & [first, size] = part;
+    const Region full = images->colours->img_size;
     const bool is_xtrans = mosaic.pattern == color::MosaicInfo::PATTERN_XTRANS;
+    if (mosaic.pattern == color::MosaicInfo::PATTERN_LINEAR)
+        return demosaic.copyColours(linear, *images->colours, Region(first.x - MARGIN, first.y - MARGIN));
 
     if (highlights)
         highlights->repair(clipped_photo, *images->mosaic, Region(first.x - MARGIN, first.y - MARGIN),
@@ -326,6 +329,14 @@ void Detail::Private::calculateTile(const Part & part, const napalm::Img & linea
     DemosaicSettings settings{.brightest = -NOTHING, .lowest = NOTHING, .highest = -NOTHING, .noise_scale = noise.scale, .noise_offset = noise.offset};
     std::ranges::transform(noise.multipliers, settings.multipliers.begin(), [&](float value) { return value / (strongest * brightest); });
     demosaic.demosaic(images->mosaic.get(), images->colours.get(), color::startingAt(mosaic, first.x - MARGIN, first.y - MARGIN), settings);
+}
+
+void Detail::Private::calculateTile(const Part & part, const napalm::Img & linear, float black, float white, const color::MosaicInfo & mosaic,
+    RGBLinearize & demosaic)
+{
+    const Region full = images->colours->img_size;
+    const auto & [first, size] = part;
+    demosaicPart(first, linear, black, white, mosaic, demosaic);
 
     blur(*images->colours, *images->smooth[0], *images->smooth[1], MEAN, MEAN_RADIUS, 1);
     run("detail_local_mean", full, *images->smooth[1], *images->mean, *images->noise);

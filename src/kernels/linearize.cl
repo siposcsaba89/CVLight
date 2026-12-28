@@ -153,3 +153,23 @@ void linearize_samples_with_lut(
         write_imagef(img_out, (int2)(i, j), clamp(clr, 0.0f, 1.0f));
     }
 }
+
+int mirrored(int x, int n)
+{
+    const int period = max(2 * (n - 1), 1);
+    x = (int)abs(x) % period;
+    return x < n ? x : period - x;
+}
+
+/// The part of a photo with three colours for each pixel that starts at the first one, mirrored outside of the photo.
+kernel
+void part_of_colours(read_only image2d_t photo, write_only image2d_t output, int first_x, int first_y)
+{
+    const sampler_t nearest = CLK_NORMALIZED_COORDS_FALSE | CLK_ADDRESS_CLAMP_TO_EDGE | CLK_FILTER_NEAREST;
+    const int2 place = (int2)(get_global_id(0), get_global_id(1));
+    const int2 size = get_image_dim(output), photo_size = get_image_dim(photo);
+    if (place.x >= size.x || place.y >= size.y)
+        return;
+    const int2 source = (int2)(mirrored(place.x + first_x, photo_size.x), mirrored(place.y + first_y, photo_size.y));
+    write_imagef(output, place, (float4)(read_imagef(photo, nearest, source).xyz, 1.0f));
+}

@@ -166,4 +166,9 @@ namespace cvl
             run(m_private->demosaic("dfpd_demosaic_image_image_avalue_kernel"), int32_t(mosaic_info.pattern));
     }
 
+    void RGBLinearize::copyColours(const napalm::Img & photo, napalm::Img & output, napalm::ImgRegion first)
+    {
+        const napalm::ImgRegion block(16, 16);
+        m_private->linearize("part_of_colours")(0, output.img_size.getBlocks(block), block, photo, output, first.x, first.y);
+    }
 }
