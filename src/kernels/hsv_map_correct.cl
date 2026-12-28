@@ -48,12 +48,15 @@ void hue_sat_correction_kernel(
     if (i < img_dim.x && j < img_dim.y)
     {
         float4 rgb = readCorrected(img, camera_white, d_T_Sensor_Preview, light_base, base, i, j + first_row);
-        const float around = base[0] == 0.0f ? 1.0f : exposedGrey(rgb.w, exposure, black, headroom);
+        const float grey = rgb.w;
         rgb = toProPhoto(T_RGB_cam, camera_white, rgb);
 
         //hue sat correction
         rgb = hue_sat_correction(hue_sat_map, rgb);
 
+        const float gain = tableGain(d_T_Sensor_Preview, i, j + first_row, rgb.xyz);
+        rgb.xyz *= gain;
+        const float around = base[0] == 0.0f ? 1.0f : exposedGrey(grey * gain, exposure, black, headroom);
         rgb = exposed(rgb, exposure, black, headroom);
     
         //look table
@@ -87,10 +90,13 @@ void hue_sat_map_lt_kernel(
     if (i < img_dim.x && j < img_dim.y)
     {
         float4 rgb = readCorrected(img, camera_white, d_T_Sensor_Preview, light_base, base, i, j + first_row);
-        const float around = base[0] == 0.0f ? 1.0f : exposedGrey(rgb.w, exposure, black, headroom);
+        const float grey = rgb.w;
 
         rgb = toProPhoto(T_RGB_cam, camera_white, rgb);
 
+        const float gain = tableGain(d_T_Sensor_Preview, i, j + first_row, rgb.xyz);
+        rgb.xyz *= gain;
+        const float around = base[0] == 0.0f ? 1.0f : exposedGrey(grey * gain, exposure, black, headroom);
         rgb = exposed(rgb, exposure, black, headroom);
 
         //look table
@@ -125,12 +131,15 @@ void hue_sat_map_kernel(
     if (i < img_dim.x && j < img_dim.y)
     {
         float4 rgb = readCorrected(img, camera_white, d_T_Sensor_Preview, light_base, base, i, j + first_row);
-        const float around = base[0] == 0.0f ? 1.0f : exposedGrey(rgb.w, exposure, black, headroom);
+        const float grey = rgb.w;
         rgb = toProPhoto(T_RGB_cam, camera_white, rgb);
     
         //hue sat correction
         rgb = hue_sat_correction(hue_sat_map, rgb);
     
+        const float gain = tableGain(d_T_Sensor_Preview, i, j + first_row, rgb.xyz);
+        rgb.xyz *= gain;
+        const float around = base[0] == 0.0f ? 1.0f : exposedGrey(grey * gain, exposure, black, headroom);
         rgb = exposed(rgb, exposure, black, headroom);
     
         write_imagef(img_out, (int2)(i, j), (float4)(min(rgb.xyz, headroom), around));
@@ -161,10 +170,13 @@ void rgb_exposure_ramp_kernel(
     if (i < img_dim.x && j < img_dim.y)
     {
         float4 rgb = readCorrected(img, camera_white, d_T_Sensor_Preview, light_base, base, i, j + first_row);
-        const float around = base[0] == 0.0f ? 1.0f : exposedGrey(rgb.w, exposure, black, headroom);
+        const float grey = rgb.w;
 
         rgb = toProPhoto(T_RGB_cam, camera_white, rgb);
 
+        const float gain = tableGain(d_T_Sensor_Preview, i, j + first_row, rgb.xyz);
+        rgb.xyz *= gain;
+        const float around = base[0] == 0.0f ? 1.0f : exposedGrey(grey * gain, exposure, black, headroom);
         rgb = exposed(rgb, exposure, black, headroom);
 
         write_imagef(img_out, (int2)(i, j), (float4)(min(rgb.xyz, headroom), around));

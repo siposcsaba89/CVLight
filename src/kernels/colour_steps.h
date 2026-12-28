@@ -329,7 +329,8 @@ inline float4 readCubic(read_only image2d_t img, const global float * camera_whi
 #define IS_MOVED 9
 #define IS_BRIGHTENED 10
 #define GAIN_MAP 11
-#define LENS 12
+#define GAIN_TABLE 12
+#define LENS 13
 #define SCALE_TERMS 7
 
 // By how much a scale is above or below 1.
@@ -343,11 +344,13 @@ inline float radialChange(const global float * terms, const float distance)
 }
 
 // T: the matrix to the photo, then 1 when the lens moves the colours or 0, then 1 when it darkens the corners or 0, then where in
-// T the gain map starts or 0. If one of them is not 0, it goes on in pixels of the photo with:
+// T the gain map starts or 0, and the same for the gain table. If one of them is not 0, it goes on in pixels of the photo with:
 // distortion: centre x and y, 1 / unit, terms
 // fringes: centre x and y, 1 / unit, terms of red, x and y by which all of red is moved, the same for blue
 // vignetting: centre x and y, 1 / unit, terms of the light that is left
 // gain map: its grid, see gridPlace, then red, green and blue for each point
+// gain table: its grid, the number of levels, the weights of red, green, blue, the smallest and the largest, the exponent of the
+// brightness, then the levels of each point
 __attribute__((always_inline))
 inline float4 readPhoto(
     read_only image2d_t img,
@@ -509,6 +512,36 @@ inline float3 mappedGain(const global float * grid, const float2 place)
         mix(vload3(y * columns + x, gains), vload3(y * columns + right, gains), found.z),
         mix(vload3(below * columns + x, gains), vload3(below * columns + right, gains), found.z),
         found.w);
+}
+
+// The gain of a table for a colour in ProPhoto.
+#define TABLE_NUMBERS 13
+__attribute__((always_inline))
+inline float tableGain(const global float * T, int x, int y, const float3 rgb)
+{
+    if (T[GAIN_TABLE] == 0.0f)
+        return 1.0f;
+    const global float * grid = T + (int)T[GAIN_TABLE];
+    const global float * weights = grid + GRID_NUMBERS + 1;
+    const int columns = (int)grid[0], levels = (int)grid[GRID_NUMBERS];
+    float brightness = clamp(dot(rgb, vload3(0, weights)) + weights[3] * min(rgb.x, min(rgb.y, rgb.z)) +
+        weights[4] * max(rgb.x, max(rgb.y, rgb.z)), 0.0f, 1.0f);
+    if (weights[5] != 1.0f)
+        brightness = pow(brightness, weights[5]);
+    const float level = brightness * levels;
+    const int low = min((int)level, levels - 1), high = min(low + 1, levels - 1);
+    const float4 found = gridPlace(grid, placeOfGreen(T, x, y));
+    const int left = (int)found.x, top = (int)found.y;
+    float2 rows[2];
+    for (int i = 0; i < 2; ++i)
+    {
+        const int row = min(top + i, (int)grid[1] - 1);
+        const global float * a = grid + TABLE_NUMBERS + (row * columns + left) * levels;
+        const global float * b = grid + TABLE_NUMBERS + (row * columns + min(left + 1, columns - 1)) * levels;
+        rows[i] = (float2)(mix(a[low], a[high], level - low), mix(b[low], b[high], level - low));
+    }
+    const float2 line = mix(rows[0], rows[1], found.w);
+    return mix(line.x, line.y, found.z);
 }
 
 // Never darker, so blown-out areas stay white. The last number is the brightness of the area around, or 1.

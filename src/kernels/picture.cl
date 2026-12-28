@@ -36,10 +36,13 @@ void picture_kernel(
     if (position.x >= w || position.y >= h)
         return;
     float4 rgb = readCorrected(img, camera_white, d_T_Sensor_Preview, light_base, base, position.x, position.y + first_row);
-    const float around = base[0] == 0.0f ? 1.0f : exposedGrey(rgb.w, exposure, black, headroom);
+    const float grey = rgb.w;
     rgb = toProPhoto(T_RGB_cam, camera_white, rgb);
     if (parts & HAS_HUE_SAT_MAP)
         rgb = hue_sat_correction(hue_sat_map, rgb);
+    const float gain = tableGain(d_T_Sensor_Preview, position.x, position.y + first_row, rgb.xyz);
+    rgb.xyz *= gain;
+    const float around = base[0] == 0.0f ? 1.0f : exposedGrey(grey * gain, exposure, black, headroom);
     rgb = exposed(rgb, exposure, black, headroom);
     if (parts & HAS_LOOK_TABLE)
     {
