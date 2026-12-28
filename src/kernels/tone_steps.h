@@ -49,11 +49,13 @@ inline float3 toScreenColour(float3 rgb, global const float * T_Final_RGB, int k
 #define SATURATION 4
 #define VIBRANCE 5
 #define HIGHEST 6
+#define BLOWN 7 // the cube root of the brightness of blown areas, at most 1
 
 // The curves work on the cube root of the linear brightness.
 #define SHADOWS_BELOW 0.55f
 #define HIGHLIGHTS_ABOVE 0.45f
 #define PIVOT 0.5f
+#define WHITES_REACH 0.2f // the strength of the whites at white
 #define SKIN_CENTRE 0.27f
 #define SKIN_WIDTH 0.25f
 #define SKIN_PROTECTION 0.75f
@@ -134,6 +136,17 @@ inline float3 withSaturation(const float3 rgb, global const float * light, globa
     return min(luminance + (1.0f + change) * (rgb - luminance), 1.0f);
 }
 
+// The factor for the whites. Above 0 the whole strength makes blown areas white again when the exposure is below 0. With white
+// at 1 it is 1.
+__attribute__((always_inline))
+inline float whitesGain(const float value, global const float * light)
+{
+    const float blown = light[WHITES] > 0.0f ? withContrast(light[BLOWN], light[CONTRAST]) : 1.0f;
+    const float missing = (1.0f / blown - 1.0f) / WHITES_REACH;
+    const float place = min(value / blown, 1.0f);
+    return 1.0f + light[WHITES] * sqrt(1.0f + missing * missing) * place * place;
+}
+
 // All settings for light and colour but the exposure, on linear light after the exposure.
 __attribute__((always_inline))
 inline float4 applyLight(const float4 rgb, const float around, global const float * light, global const float * T_Final_RGB,
@@ -141,10 +154,8 @@ inline float4 applyLight(const float4 rgb, const float around, global const floa
 {
     const float brightness = 0.5f * dot(rgb.xyz, PRO_PHOTO_LUMINANCE) + 0.5f * max(rgb.x, max(rgb.y, rgb.z));
     const float before = cubeRoot(brightness);
-    float after = withContrast(before * localGain(cubeRoot(around), light), light[CONTRAST]);
-    const float white = min(after, 1.0f);
-    after *= 1.0f + light[WHITES] * white * white;
-    const float gain = after / before;
+    const float after = withContrast(before * localGain(cubeRoot(around), light), light[CONTRAST]);
+    const float gain = after * whitesGain(after, light) / before;
     float3 colour = rgb.xyz * (gain * gain * gain);
     colour = min(keeps_hue ? fadeToWhite(colour, PRO_PHOTO_LUMINANCE) : colour, 1.0f);
     return (float4)(withSaturation(colour, light, T_Final_RGB), 1.0f);
