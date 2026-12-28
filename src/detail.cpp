@@ -187,15 +187,6 @@ public:
         run("detail_colour_change", input->img_size, *images->small_colours, *input, *images->small_kept, *images->small_change);
     }
 
-    void finish(napalm::Img & output, const napalm::Img & colour_change, const napalm::Buffer & noise, float largest, float colour,
-        const std::array<float, 3> & scales, float black)
-    {
-        strips.forEach(output, [&](const napalm::Img & strip, Region size, int32_t first_row) {
-            run("detail_finish", size, strip, output, first_row, colour_change, noise, largest, colour, scales[0], scales[1], scales[2],
-                black);
-        });
-    }
-
     std::array<float, 3> scales() const { return highlights ? clipped_photo.scales() : std::array{1.0f, 1.0f, 1.0f}; }
 
     void setLargest(float brightest)
@@ -384,7 +375,11 @@ void Detail::finish(napalm::Img & output, float black)
 {
     Private & p = *m_private;
     p.finishCoarseColours();
-    p.finish(output, *p.images->small_change, *p.images->noise, p.largest, p.values.colour, p.scales(), black);
+    const auto scales = p.scales();
+    p.strips.change(output, [&](const napalm::Img & strip, Region size, int32_t first_row) {
+        p.run("detail_finish", size, strip, output, first_row, *p.images->small_change, *p.images->noise, p.largest, p.values.colour,
+            scales[0], scales[1], scales[2], black);
+    });
 }
 
 Detail::Kept Detail::reserveKept() const
@@ -415,9 +410,12 @@ void Detail::finish(Kept & kept)
 void Detail::sharpen(const Kept & kept, float sharpening, napalm::Img & output, float black)
 {
     Private & p = *m_private;
-    p.run("detail_sharpen", output.img_size, *kept.brightness, *kept.parts, *kept.colours, output, *kept.weights, GAUSS, sharpening, kept.halo,
-        kept.largest);
-    p.finish(output, *kept.colour_change, *kept.noise, kept.largest, kept.colour, kept.scales, black);
+    const napalm::ImgFormat format(napalm::IMG_CHANNEL_FORMAT_R, output.format.data_type);
+    p.strips.forEach(output.img_size, format, [&](const napalm::Img & strip, Region size, int32_t first_row) {
+        p.run("detail_sharpen", size, *kept.brightness, *kept.parts, strip, first_row, *kept.weights, GAUSS, sharpening, kept.halo, kept.largest);
+        p.run("detail_finish_sharpened", size, strip, *kept.colours, output, first_row, *kept.colour_change, *kept.noise, kept.largest,
+            kept.colour, kept.scales[0], kept.scales[1], kept.scales[2], black);
+    });
 }
 
 void Detail::releaseMemory()

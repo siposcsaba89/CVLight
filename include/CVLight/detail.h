@@ -63,7 +63,7 @@ namespace cvl
 
             std::unique_ptr<napalm::Img> brightness; /// clean, with an edge around the photo
             std::unique_ptr<napalm::Img> parts; /// the share of the sharpening and the brightness it is added to
-            std::unique_ptr<napalm::Img> colours; /// as processTile() writes them
+            std::unique_ptr<napalm::Img> colours; /// the last channel is 1, or from Highlights::markBlown()
             std::unique_ptr<napalm::Img> colour_change;
             std::unique_ptr<napalm::Buffer> noise, weights;
             std::array<float, 3> scales{1.0f, 1.0f, 1.0f};

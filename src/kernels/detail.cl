@@ -372,7 +372,7 @@ kernel void detail_keep(read_only image2d_t colours, read_only image2d_t clamped
     const Pixel p = pixelAt(target + margin, colours, clamped, clean, blurred, variances, local_mean, grain_1, grain_2, grain_3, grain_4,
         smooth, kept, noise, settings);
     write_imagef(output, target + (int2)(first_x, first_y), (float4)(p.share, p.rest, 0.0f, 0.0f));
-    write_imagef(output_colours, target + (int2)(first_x, first_y), (float4)(0.0f, p.colour));
+    write_imagef(output_colours, target + (int2)(first_x, first_y), (float4)(p.colour, 1.0f));
 }
 
 /// The clean brightness, also of the edge around the photo that the blur needs. Tiles agree where they overlap.
@@ -384,11 +384,36 @@ kernel void detail_keep_brightness(read_only image2d_t clean, write_only image2d
         write_imagef(output, target + (int2)(first_x, first_y), at(clean, target + margin));
 }
 
-/// Writes what detail_store writes. The steps of the blur are those of detail_blur, so every bit is the same.
-kernel void detail_sharpen(read_only image2d_t brightness, read_only image2d_t kept, read_only image2d_t colours, write_only image2d_t output,
+/// Turns a stored value into the camera colour times red, green and blue. Black is what the photo stores for black.
+INLINE float3 finishedColour(float4 stored, int2 place, read_only image2d_t change, global const float * noise, float largest,
+    float colour_opacity, float3 scales, float black)
+{
+    const float finished = max(stored.x * largest, 0.0f);
+    const float root = stored.y * largest;
+    float2 difference = (stored.zw - 0.5f) * (4.0f * largest);
+    if (colour_opacity > 0.0f)
+    {
+        const float2 small = (convert_float2(place) + 0.5f) / (float)SMALL - 0.5f;
+        const float2 corner = floor(small);
+        const float2 part = small - corner;
+        const int2 first = convert_int2(corner);
+        const float2 upper = mix(at(change, first).xy, at(change, first + (int2)(1, 0)).xy, part.x);
+        const float2 lower = mix(at(change, first + (int2)(0, 1)).xy, at(change, first + (int2)(1, 1)).xy, part.x);
+        difference += colour_opacity * mix(upper, lower, part.y);
+    }
+    difference *= 2.0f * sqrt(max(root * root, 0.25f * noise[3]));
+    const float own_green = finished * finished - noise[3] - 0.25f * (difference.x + difference.y);
+    const float3 colour = (float3)(own_green + difference.x, own_green, own_green + difference.y) / vload3(0, noise) * scales;
+    return clamp(black + (1.0f - black) * colour, 0.0f, 1.0f);
+}
+
+/// Writes the brightness that detail_store writes, into a strip from the first row on. The steps of the blur are those of detail_blur,
+/// so every bit is the same.
+kernel void detail_sharpen(read_only image2d_t brightness, read_only image2d_t kept, write_only image2d_t strip, int first_row,
     global const float * weights, int first_weight, float amount, float halo, float largest)
 {
-    const int2 place = (int2)(get_global_id(0), get_global_id(1));
+    const int2 target = (int2)(get_global_id(0), get_global_id(1));
+    const int2 place = target + (int2)(0, first_row);
     const int2 middle = place + BLUR_RADIUS;
     float rows[2 * BLUR_RADIUS + 1];
     for (int row = 0; row <= 2 * BLUR_RADIUS; ++row)
@@ -419,32 +444,28 @@ kernel void detail_sharpen(read_only image2d_t brightness, read_only image2d_t k
     const float4 own = at(kept, place);
     p.share = own.x;
     p.rest = own.y;
-    write_imagef(output, place, (float4)(sharpened(p, amount, halo) / largest, at(colours, place).yzw));
+    write_imagef(strip, target, sharpened(p, amount, halo) / largest);
 }
 
-/// Turns the stored values into camera colours times red, green and blue. Black is what it stores for black.
+/// The strip is from detail_sharpen, the colours are from detail_keep.
+kernel void detail_finish_sharpened(read_only image2d_t strip, read_only image2d_t colours, write_only image2d_t photo, int first_row,
+    read_only image2d_t change, global const float * noise, float largest, float colour_opacity, float red, float green, float blue,
+    float black)
+{
+    const int2 source = (int2)(get_global_id(0), get_global_id(1));
+    const int2 place = source + (int2)(0, first_row);
+    const float4 kept = at(colours, place);
+    const float4 stored = (float4)(at(strip, source).x, kept.xyz);
+    const float3 colour = finishedColour(stored, place, change, noise, largest, colour_opacity, (float3)(red, green, blue), black);
+    write_imagef(photo, place, (float4)(colour, kept.w));
+}
+
 /// The strip is a copy of the photo from the first row on.
 kernel void detail_finish(read_only image2d_t strip, write_only image2d_t photo, int first_row, read_only image2d_t change,
     global const float * noise, float largest, float colour_opacity, float red, float green, float blue, float black)
 {
     const int2 source = (int2)(get_global_id(0), get_global_id(1));
     const int2 place = source + (int2)(0, first_row);
-    const float4 stored = at(strip, source);
-    const float finished = max(stored.x * largest, 0.0f);
-    const float root = stored.y * largest;
-    float2 difference = (stored.zw - 0.5f) * (4.0f * largest);
-    if (colour_opacity > 0.0f)
-    {
-        const float2 small = (convert_float2(place) + 0.5f) / (float)SMALL - 0.5f;
-        const float2 corner = floor(small);
-        const float2 part = small - corner;
-        const int2 first = convert_int2(corner);
-        const float2 upper = mix(at(change, first).xy, at(change, first + (int2)(1, 0)).xy, part.x);
-        const float2 lower = mix(at(change, first + (int2)(0, 1)).xy, at(change, first + (int2)(1, 1)).xy, part.x);
-        difference += colour_opacity * mix(upper, lower, part.y);
-    }
-    difference *= 2.0f * sqrt(max(root * root, 0.25f * noise[3]));
-    const float own_green = finished * finished - noise[3] - 0.25f * (difference.x + difference.y);
-    const float3 colour = (float3)(own_green + difference.x, own_green, own_green + difference.y) / vload3(0, noise) * (float3)(red, green, blue);
-    write_imagef(photo, place, (float4)(clamp(black + (1.0f - black) * colour, 0.0f, 1.0f), 1.0f));
+    const float3 colour = finishedColour(at(strip, source), place, change, noise, largest, colour_opacity, (float3)(red, green, blue), black);
+    write_imagef(photo, place, (float4)(colour, 1.0f));
 }

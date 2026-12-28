@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <vector>
 #include <napalm/napalm.h>
 #include <color/sensor.h>
 #include "CVLight/rgb_linearize.h"
@@ -14,6 +15,13 @@ namespace cvl
     class Highlights
     {
     public:
+        /// For cells of 16 x 16 pixels, row after row.
+        struct Areas
+        {
+            std::unique_ptr<napalm::Buffer> colours; /// of bright areas
+            std::unique_ptr<napalm::Buffer> clipped; /// 1 where the cell or one beside it has a clipped pixel, null without any
+            std::vector<bool> clipped_rows; /// of cells
+        };
         struct Photo
         {
             const napalm::Img * linear = nullptr;
@@ -21,7 +29,7 @@ namespace cvl
             float black = 0.0f; /// value of black in the linear image, 1 is where the sensor clips
             float brightest = 1.0f; /// where the sensor clips, from black as 0 to white as 1
             std::array<float, 3> multipliers{1.0f, 1.0f, 1.0f}; /// make white neutral, the largest is 1
-            napalm::Buffer * colours = nullptr; /// from findColours()
+            const Areas * areas = nullptr; /// from findAreas()
 
             /// Multiplied by them, the brightest rebuilt colours are 1.
             std::array<float, 3> scales() const;
@@ -38,15 +46,14 @@ namespace cvl
         Highlights(const Highlights &) = delete;
         Highlights & operator=(const Highlights &) = delete;
 
-        /// The colours of bright areas, for each part of the photo.
-        std::unique_ptr<napalm::Buffer> findColours(const Photo & photo);
+        Areas findAreas(const Photo & photo);
         /// Black is 0 and white 1 in the output. Brighter values reach up to 1 / scale. The output can be a part of
         /// the photo, places outside of the photo are mirrored, or repeated for X-Trans.
         void repair(const Photo & photo, napalm::Img & output, napalm::ImgRegion first, const HotPixels & hot_pixels);
         /// The colours of the demosaiced photo are multiplied by the scales.
         void demosaic(const Photo & photo, napalm::Img & output, RGBLinearize & demosaic, float output_black);
-        /// Sets the last channel of the demosaiced photo: 1, and less where part of a pixel has no colour because every channel
-        /// was clipped.
+        /// The last channel of the demosaiced photo must be 1. It becomes less where part of a pixel has no colour because every
+        /// channel was clipped.
         void markBlown(const Photo & photo, napalm::Img & demosaiced);
     private:
         class Private;

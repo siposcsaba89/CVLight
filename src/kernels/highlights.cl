@@ -126,6 +126,23 @@ kernel void highlight_colours_xtrans(read_only image2d_t linear_photo, global fl
     vstore4(sum, cell.y * columns + cell.x, sums);
 }
 
+/// 1 for each cell with a clipped pixel. A group is a cell.
+kernel __attribute__((reqd_work_group_size(CELL, CELL, 1))) void highlight_clipped(read_only image2d_t linear_photo, global uint * cells,
+    int columns, float black, float clipped)
+{
+    local uint found;
+    const bool is_first = get_local_id(0) == 0 && get_local_id(1) == 0;
+    if (is_first)
+        found = 0;
+    barrier(CLK_LOCAL_MEM_FENCE);
+    const int2 place = (int2)(get_global_id(0), get_global_id(1));
+    if (rawAt(linear_photo, place.x, place.y, black) >= clipped)
+        atomic_or(&found, 1u);
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if (is_first)
+        cells[get_group_id(1) * columns + get_group_id(0)] = found;
+}
+
 INLINE float2 coloursAt(global const float * colours, int columns, int rows, int x, int y)
 {
     const float2 place = clamp(((float2)(x, y) + 0.5f) / (float)CELL - 0.5f, 0.0f, (float2)(columns - 1, rows - 1));
@@ -223,14 +240,14 @@ kernel void highlight_repair(read_only image2d_t linear_photo, write_only image2
 }
 
 /// The last channel of the demosaiced photo becomes the share of each pixel that has a colour. Where all channels are clipped
-/// it is 0. The strip is a copy of the photo from the first row on.
-kernel void highlight_mark(read_only image2d_t linear_photo, read_only image2d_t strip, write_only image2d_t photo, int first_row,
-    int pattern, uint table_0, uint table_1, uint table_2, float black, float clipped)
+/// it is 0. The strip is a copy of the photo from the first row on. The cells tell where clipped pixels are near.
+kernel void highlight_mark(read_only image2d_t linear_photo, read_only image2d_t strip, write_only image2d_t photo,
+    global const uint * cells, int columns, int first_row, int pattern, uint table_0, uint table_1, uint table_2, float black, float clipped)
 {
     const int2 source = (int2)(get_global_id(0), get_global_id(1));
     const int2 place = source + (int2)(0, first_row);
     const int2 size = get_image_dim(photo);
-    if (place.x >= size.x || place.y >= size.y)
+    if (place.x >= size.x || place.y >= size.y || cells[place.y / CELL * columns + place.x / CELL] == 0)
         return;
     const uint table[3] = {table_0, table_1, table_2};
     float3 weights = 0.0f, sums = 0.0f, open = 0.0f;
