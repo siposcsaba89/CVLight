@@ -3,7 +3,6 @@
 // plus the second one is the root of the brightness of the area. Edges stay, so there is no bright rim along them.
 constant sampler_t SAMPLER = CLK_NORMALIZED_COORDS_FALSE | CLK_ADDRESS_CLAMP_TO_EDGE | CLK_FILTER_NEAREST;
 #define RADIUS 8
-#define SMALLEST_VARIANCE 0.003f
 
 /// The mean and the mean square of the root in each cell. Black is what the photo stores for it. A root has no negative values. Each weighted channel is limited to the limit times its weight.
 kernel void light_base_reduce(read_only image2d_t photo, write_only image2d_t output, float red, float green, float blue,
@@ -45,7 +44,8 @@ kernel void light_base_smooth(read_only image2d_t input, write_only image2d_t ou
     write_imagef(output, place, (float4)(sum / (float)(side * side), 0.0f, 0.0f));
 }
 
-kernel void light_base_line(read_only image2d_t input, write_only image2d_t output)
+/// Areas whose root varies less count as flat.
+kernel void light_base_line(read_only image2d_t input, write_only image2d_t output, float smallest_variance)
 {
     const int2 place = (int2)(get_global_id(0), get_global_id(1));
     const int2 size = get_image_dim(output);
@@ -53,6 +53,6 @@ kernel void light_base_line(read_only image2d_t input, write_only image2d_t outp
         return;
     const float2 means = read_imagef(input, SAMPLER, place).xy;
     const float variance = max(means.y - means.x * means.x, 0.0f);
-    const float slope = variance / (variance + SMALLEST_VARIANCE);
+    const float slope = variance / (variance + smallest_variance);
     write_imagef(output, place, (float4)(slope, means.x * (1.0f - slope), 0.0f, 0.0f));
 }

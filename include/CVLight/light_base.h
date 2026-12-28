@@ -18,9 +18,11 @@ namespace cvl
 
         /// How many pixels of the photo one cell of the result is wide and high.
         static int32_t cellSize(const napalm::ImgRegion & photo);
-        /// The scales make white 1 in each channel of the photo. Brighter values are clipped to the limit.
-        /// Black is what the photo stores for black.
-        std::unique_ptr<napalm::Img> calculate(const napalm::Img & photo, const std::array<float, 3> & scales, float limit, float black);
+        /// The first half of the work, which does not depend on the exposure. The scales make white 1 in each channel of the
+        /// photo. Brighter values are clipped to the limit. Black is what the photo stores for black.
+        std::unique_ptr<napalm::Img> measure(const napalm::Img & photo, const std::array<float, 3> & scales, float limit, float black);
+        /// The exposure is the factor by which the photo will be brighter. The same scene gets the same areas with any exposure.
+        std::unique_ptr<napalm::Img> calculate(const napalm::Img & measured, float exposure);
         /// Shares of the channels in the brightness.
         static constexpr std::array<float, 3> WEIGHTS{0.25f, 0.5f, 0.25f};
     private:
