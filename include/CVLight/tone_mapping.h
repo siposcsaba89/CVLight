@@ -18,7 +18,6 @@ namespace cvl
         void operator()(
             const napalm::Img * pro_photo_RGB, /// pro photo hsv corrected RGB
             napalm::Img * sRGB_out, /// sRGB output
-            float tone_exposure,
             const napalm::Img * d_tone_mapping_table,
             const napalm::Img * d_user_curve,
             //final rgb params
@@ -31,7 +30,6 @@ namespace cvl
         void applyLook(
             const napalm::Img * pro_photo_RGB,
             napalm::Img * sRGB_out,
-            float exposure,
             const napalm::Img * d_look_curve,
             napalm::Buffer * d_look_stage,
             const napalm::Img * d_user_curve,

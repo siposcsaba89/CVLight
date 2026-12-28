@@ -85,7 +85,7 @@ void Retouch::restore(napalm::Img & photo, const Box & box, const napalm::Buffer
     m_private->steps("retouch_load")(0, groupsOf(box), BOX_GROUP, saved, photo, box.left, box.top, box.width, box.height);
 }
 
-void Retouch::repair(napalm::Img & photo, std::span<const Spot> spots)
+void Retouch::repair(napalm::Img & photo, std::span<const Spot> spots, float black)
 {
     if (spots.empty())
         return;
@@ -105,10 +105,10 @@ void Retouch::repair(napalm::Img & photo, std::span<const Spot> spots)
         const float inner = reach(spot.radius), outer = border(spot.radius);
         Private::makeRoom(m_private->ctx, m_private->patch, savedSize(box));
         m_private->steps("retouch_border")(0, napalm::ImgRegion(1), napalm::ImgRegion(SECTORS), source, *m_private->spots, *m_private->border, i, count,
-            spot.across, spot.down, inner, outer);
+            spot.across, spot.down, inner, outer, black);
         m_private->steps("retouch_fit")(0, napalm::ImgRegion(1), napalm::ImgRegion(1), *m_private->border, *m_private->correction);
         m_private->steps("retouch_patch")(0, groupsOf(box), BOX_GROUP, source, *m_private->correction, *m_private->patch,
-            box.left, box.top, box.width, box.height, spot.across, spot.down, spot.x, spot.y, spot.radius, inner, 0.5f * (inner + outer));
+            box.left, box.top, box.width, box.height, spot.across, spot.down, spot.x, spot.y, spot.radius, inner, 0.5f * (inner + outer), black);
         restore(photo, box, *m_private->patch);
     }
 }

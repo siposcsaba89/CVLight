@@ -44,8 +44,9 @@ namespace cvl
         /// The photo has four channels with 16 bits.
         void save(const napalm::Img & photo, const Box & box, napalm::Buffer & saved);
         void restore(napalm::Img & photo, const Box & box, const napalm::Buffer & saved);
-        /// One after the other. A spot that comes later is not used for the border of the ones before.
-        void repair(napalm::Img & photo, std::span<const Spot> spots);
+        /// One after the other. A spot that comes later is not used for the border of the ones before. Black is what the photo
+        /// stores for black.
+        void repair(napalm::Img & photo, std::span<const Spot> spots, float black);
     private:
         class Private;
         std::unique_ptr<Private> m_private;

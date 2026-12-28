@@ -16,6 +16,7 @@ namespace cvl
         std::array<float, 3> multipliers{1.0f, 1.0f, 1.0f}; /// for neutral colours during the demosaic, at most 1
         float lowest = 0.0f; /// the output is cut here and at the highest value
         float highest = 1.0f;
+        float output_black = 0.0f; /// value of black in the output, white is 1
     };
 
     class RGBLinearize

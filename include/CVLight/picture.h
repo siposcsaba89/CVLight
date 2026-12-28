@@ -28,9 +28,8 @@ namespace cvl
             int32_t first_row = 0; /// of the strip, also in the target, which holds the whole picture
             napalm::ImgRegion size; /// of the strip
             float headroom = 1.0f;
-            float white = 1.0f;
-            float black = 0.0f;
-            float exposure = 0.0f;
+            float exposure = 1.0f; /// a factor
+            float black = 0.0f; /// share of the exposed white that is taken away
             bool keeps_hue = false;
         };
 

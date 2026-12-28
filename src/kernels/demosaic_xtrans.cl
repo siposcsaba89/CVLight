@@ -158,7 +158,7 @@ INLINE float2 differencesAt(local const float * mosaic, local const float * gree
 /// The input is part of a photo or a whole one, the table starts at its first pixel. The largest multiplier is 1.
 kernel __attribute__((reqd_work_group_size(GROUP, GROUP, 1)))
 void demosaic_xtrans(read_only image2d_t input, write_only image2d_t output, uint table_0, uint table_1, uint table_2, int width, int height,
-    float black, float white, float brightest, float red, float green, float blue, float lowest, float highest)
+    float black, float white, float brightest, float red, float green, float blue, float lowest, float highest, float output_black)
 {
     local float mosaic[TILE * TILE];
     local float changes[2][LINES * GREENS]; // along the rows and along the columns, later the second green
@@ -248,5 +248,5 @@ void demosaic_xtrans(read_only image2d_t input, write_only image2d_t output, uin
     const float own = mosaic[place.y * TILE + place.x], own_green = second_green[greenIndex(place)];
     const float2 others = own_green + differencesAt(mosaic, second_green, lines, place, phase, shares[greenIndex(place)]);
     const float3 result = (float3)(colour == 0 ? own : others.x, own_green, colour == 2 ? own : others.y);
-    write_imagef(output, pixel, (float4)(clamp(result / (float3)(red, green, blue), lowest, highest), 1.0f));
+    write_imagef(output, pixel, (float4)(clamp(output_black + (1.0f - output_black) * result / (float3)(red, green, blue), lowest, highest), 1.0f));
 }

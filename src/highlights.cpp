@@ -143,12 +143,19 @@ void Highlights::repair(const Photo & photo, napalm::Img & output, Region first,
         photo.brightest, 0.0f, false);
 }
 
-void Highlights::demosaic(const Photo & photo, napalm::Img & output, RGBLinearize & demosaic)
+void Highlights::demosaic(const Photo & photo, napalm::Img & output, RGBLinearize & demosaic, float output_black)
 {
     const std::unique_ptr<napalm::Img> balanced(m_private->ctx.createImg(
         napalm::ImgFormat(napalm::IMG_CHANNEL_FORMAT_R, napalm::DATA_TYPE_UNORM_INT16), photo.linear->img_size));
     m_private->repair(photo, *balanced, Region(0, 0), {}, RANGE_16_BIT, BLACK_16_BIT, true);
-    demosaic.demosaic(balanced.get(), &output, photo.mosaic, {.black = BLACK_16_BIT});
+    demosaic.demosaic(balanced.get(), &output, photo.mosaic, {.black = BLACK_16_BIT, .output_black = output_black});
     m_private->ctx.finish(0);
+}
+
+void Highlights::markBlown(const Photo & photo, napalm::Img & demosaiced)
+{
+    const auto table = xtransTable(photo.mosaic);
+    m_private->steps("highlight_mark")(0, demosaiced.img_size.getBlocks(GROUP, GROUP), Region(GROUP, GROUP), *photo.linear, demosaiced,
+        demosaiced, int32_t(photo.mosaic.pattern), table[0], table[1], table[2], photo.black, CLIPPED);
 }
 }

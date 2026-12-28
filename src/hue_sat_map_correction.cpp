@@ -39,9 +39,8 @@ namespace cvl
         napalm::Buffer * d_camera_white, /// cam rgb of white, brighter values are clipped to it
         napalm::Buffer * d_T_Sensor_Preview, /// convert from preview coords to sensor coords
         const napalm::Img * d_hue_sat_map_corr,
-        float white,
+        float exposure,
         float black,
-        float min_black,
         const napalm::Img * d_look_table,
         int32_t device_queue_id,
         int32_t first_row,
@@ -75,9 +74,8 @@ namespace cvl
                 d_base,
                 headroom,
                 d_hue_sat_map_corr,
-                white,
+                exposure,
                 black,
-                min_black,
                 d_look_table);
         }
         else if (d_look_table)
@@ -95,9 +93,8 @@ namespace cvl
                 light_base,
                 d_base,
                 headroom,
-                white,
+                exposure,
                 black,
-                min_black,
                 d_look_table);
         }
         else if (d_hue_sat_map_corr)
@@ -116,9 +113,8 @@ namespace cvl
                 d_base,
                 headroom,
                 d_hue_sat_map_corr,
-                white,
-                black,
-                min_black);
+                exposure,
+                black);
         }
         else
         {
@@ -135,9 +131,8 @@ namespace cvl
                 light_base,
                 d_base,
                 headroom,
-                white,
-                black,
-                min_black);
+                exposure,
+                black);
         }
 
     }

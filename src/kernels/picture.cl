@@ -29,40 +29,26 @@ void picture_kernel(
     int w,
     int h,
     float headroom,
-    float white,
-    float black,
-    float exposure)
+    float exposure,
+    float black)
 {
     const int2 position = (int2)(get_global_id(0), get_global_id(1));
     if (position.x >= w || position.y >= h)
         return;
     float4 rgb = readCorrected(img, camera_white, d_T_Sensor_Preview, light_base, base, position.x, position.y + first_row);
-    float around = base[0] == 0.0f ? 1.0f : exposureRamp(rgb.w, white, black, black, headroom);
+    const float around = base[0] == 0.0f ? 1.0f : exposedGrey(rgb.w, exposure, black, headroom);
     rgb = toProPhoto(T_RGB_cam, camera_white, rgb);
     if (parts & HAS_HUE_SAT_MAP)
         rgb = hue_sat_correction(hue_sat_map, rgb);
-    rgb.x = exposureRamp(rgb.x, white, black, black, headroom);
-    rgb.y = exposureRamp(rgb.y, white, black, black, headroom);
-    rgb.z = exposureRamp(rgb.z, white, black, black, headroom);
+    rgb = exposed(rgb, exposure, black, headroom);
     if (parts & HAS_LOOK_TABLE)
     {
         const float brighter = max(max(rgb.x, max(rgb.y, rgb.z)), 1.0f);
         rgb = hue_sat_correction(look_table, rgb / brighter) * brighter;
     }
-    rgb = (float4)(clamp(rgb.xyz, 0.0f, headroom), 1.0f);
+    rgb = (float4)(min(rgb.xyz, headroom), 1.0f);
 
     const int keeps_hue = parts & KEEPS_HUE;
-    if (parts & HAS_LOOK)
-    {
-        const float darker = pow(2.0f, min(exposure, 0.0f));
-        rgb *= darker;
-        around *= darker;
-    }
-    else
-    {
-        rgb = exposed(rgb, exposure);
-        around = exposureTone(around, exposure);
-    }
     if (parts & HAS_LIGHT)
         rgb = applyLight(rgb, around, light, T_Final_RGB, keeps_hue);
     if (parts & HAS_LOOK)

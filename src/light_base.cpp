@@ -30,7 +30,7 @@ int32_t LightBase::cellSize(const napalm::ImgRegion & photo)
     return (std::max(photo.x, photo.y) + LONGEST_SIDE - 1) / LONGEST_SIDE;
 }
 
-std::unique_ptr<napalm::Img> LightBase::calculate(const napalm::Img & photo, const std::array<float, 3> & scales, float limit)
+std::unique_ptr<napalm::Img> LightBase::calculate(const napalm::Img & photo, const std::array<float, 3> & scales, float limit, float black)
 {
     const int32_t cell = cellSize(photo.img_size);
     const napalm::ImgRegion size((photo.img_size.x + cell - 1) / cell, (photo.img_size.y + cell - 1) / cell);
@@ -47,7 +47,7 @@ std::unique_ptr<napalm::Img> LightBase::calculate(const napalm::Img & photo, con
         m_private->steps("light_base_smooth")(0, groups, group, *other, *current, 0, 1);
     };
     m_private->steps("light_base_reduce")(0, groups, group, photo, *current, WEIGHTS[0] * scales[0], WEIGHTS[1] * scales[1],
-        WEIGHTS[2] * scales[2], limit, cell);
+        WEIGHTS[2] * scales[2], limit, black, cell);
     smooth();
     m_private->steps("light_base_line")(0, groups, group, *current, *other);
     std::swap(current, other);

@@ -6,28 +6,6 @@ inline float GammaCompress_sRGB(float x)
         return 1.055f * pow(x, 1.0f / 2.4f) - 0.055f;
 }
 
-// dng_function_exposure_tone (dng_render.cpp): only negative exposure is applied here
-// (darkening the tone curve); positive exposure is applied through the exposure ramp's
-// white point (ColorParameters::calculateWhite), so it is a no-op for exposure >= 0.
-float exposureTone(float x, float exposure)
-{
-    if (exposure < 0.0f)
-    {
-        const float slope = pow(2.0f, exposure);
-        const float a = 16.0f / 9.0f * (1.0f - slope);
-        const float b = slope - 0.5f * a;
-        const float c = 1.0f - a - b;
-        if (x <= 0.25f)
-            return x * slope;
-        else
-            return (a * x + b) * x + c;
-    }
-    else
-    {
-        return x;
-    }
-}
-
 inline float sampleTable(read_only image1d_t table, float x)
 {
     const sampler_t linear_sampler = CLK_NORMALIZED_COORDS_FALSE |
@@ -153,7 +131,7 @@ inline float3 withSaturation(const float3 rgb, global const float * light, globa
     float change = wanted - 1.0f;
     if (change > 0.0f)
         change *= room / max(change + room, 1e-6f);
-    return clamp(luminance + (1.0f + change) * (rgb - luminance), 0.0f, 1.0f);
+    return min(luminance + (1.0f + change) * (rgb - luminance), 1.0f);
 }
 
 // All settings for light and colour but the exposure, on linear light after the exposure.
@@ -168,23 +146,21 @@ inline float4 applyLight(const float4 rgb, const float around, global const floa
     after *= 1.0f + light[WHITES] * white * white;
     const float gain = after / before;
     float3 colour = rgb.xyz * (gain * gain * gain);
-    colour = clamp(keeps_hue ? fadeToWhite(colour, PRO_PHOTO_LUMINANCE) : colour, 0.0f, 1.0f);
+    colour = min(keeps_hue ? fadeToWhite(colour, PRO_PHOTO_LUMINANCE) : colour, 1.0f);
     return (float4)(withSaturation(colour, light, T_Final_RGB), 1.0f);
 }
 
-// a real function call with a buffer needs variable pointers in Vulkan
-__attribute__((always_inline))
-inline float4 exposed(const float4 rgb, float exposure)
+inline float standardCurve(read_only image1d_t tone_curve, const float x)
 {
-    return (float4)(exposureTone(rgb.x, exposure), exposureTone(rgb.y, exposure), exposureTone(rgb.z, exposure), 1.0f);
+    return x < 0.0f ? -sampleTable(tone_curve, -x) : sampleTable(tone_curve, x);
 }
 
 __attribute__((always_inline))
 inline float4 standardTone(float4 rgb, read_only image1d_t tone_curve, global const float * T_Final_RGB, int keeps_hue)
 {
-    rgb.x = sampleTable(tone_curve, rgb.x);
-    rgb.y = sampleTable(tone_curve, rgb.y);
-    rgb.z = sampleTable(tone_curve, rgb.z);
+    rgb.x = standardCurve(tone_curve, rgb.x);
+    rgb.y = standardCurve(tone_curve, rgb.y);
+    rgb.z = standardCurve(tone_curve, rgb.z);
     const float3 colour = toScreenColour(rgb.xyz, T_Final_RGB, keeps_hue);
     return (float4)(GammaCompress_sRGB(colour.x), GammaCompress_sRGB(colour.y), GammaCompress_sRGB(colour.z), 1.0f);
 }

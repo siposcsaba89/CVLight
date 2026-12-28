@@ -75,10 +75,12 @@ inline float4 hsv2rgb(float4 hsv2)
     return rgb;
 }
 
+// Negative values have no hue in the table, so they pass beside it.
 inline float4 hue_sat_correction(
     read_only image3d_t hue_sat_map,
-    const float4  rgb)
+    const float4  colour)
 {
+    const float4 rgb = max(colour, 0.0f);
     int4 sat_hue_val_scale = get_image_dim(hue_sat_map);
 
     float4 hsv = rgb2hsv(rgb);
@@ -145,39 +147,46 @@ inline float4 hue_sat_correction(
 
     //v = hasTable ? decodeTable->Interpolate(vEncoded) : vEncoded;
 
-    return hsv2rgb(hsv);
+    return hsv2rgb(hsv) + min(colour, 0.0f);
 }
 
-// The headroom is how far above white the result can be, 1 is white.
-inline float exposureRamp(float x, const float white, const float black, const float min_black, const float headroom)
+// White in linear ProPhoto has the same share in X, Y and Z, so this is the brightness of a grey, and dark blue is not black.
+#define PRO_PHOTO_AMOUNT (float3)(0.3717717f, 0.2840274f, 0.3442009f)
+
+// Takes the same amount of light from every channel: (rgb - black) / (1 - black). Close to black this becomes a soft toe with
+// one gain for all channels. Strong colours outside of ProPhoto have a negative channel, which does not make them black.
+inline float3 withoutBlack(const float3 rgb, const float black)
 {
-    float slope = 1.0f / (white - black);
-    const float max_curve_x = 0.5f;
-    const float max_curve_y = 1.0f / 16.0f;
-    const float radius = min(min_black * max_curve_x,
-        max_curve_y / slope);
-    float q_scale = 0.0f;
-    if (radius > 0.0f)
-        q_scale = slope / (4.0f * radius);
-
-    if (x <= black - radius)
+    const float radius = min(0.5f * black, (1.0f - black) / 16.0f);
+    const float place = black > 0.0f ? (dot(max(rgb, 0.0f), PRO_PHOTO_AMOUNT) - black + radius) / (2.0f * radius) : 1.0f;
+    if (place >= 1.0f)
+        return (rgb - black) / (1.0f - black);
+    if (place <= 0.0f)
         return 0.0f;
+    const float amount = black - radius + 2.0f * radius * place;
+    const float taken = black * place * place * (3.0f - 2.0f * place);
+    return (rgb - taken) * (radius * place * place / ((1.0f - black) * (amount - taken)));
+}
 
-    if (x >= black + radius)
-        return min((x - black) * slope, headroom);
+// Exposure is a factor. The headroom is how far above white the result can be, 1 is white.
+inline float4 exposed(const float4 rgb, const float exposure, const float black, const float headroom)
+{
+    return (float4)(min(withoutBlack(rgb.xyz * exposure, black), headroom), 1.0f);
+}
 
-    float y = x - (black - radius);
-
-    return q_scale * y * y;
+inline float exposedGrey(const float grey, const float exposure, const float black, const float headroom)
+{
+    return clamp(withoutBlack((float3)(grey * exposure), black).x, 0.0f, headroom);
 }
 
 // The first white is for reading the photo, the second one for the finished colour. It is darker when the picture is
 // brightened.
 #define FINAL_WHITE 4
 // Then the distance in pixels at which bright areas next to purple light are searched, or 0, and green of white at
-// exposure 0.
+// exposure 0, and what the photo stores for black.
 #define PURPLE_STEP 8
 #define UNCHANGED_GREEN 9
+#define STORED_BLACK 10
 
 inline float2 convertToPreview(const global float * d_T_Sensor_Preview,
     int x, int y)
@@ -217,6 +226,19 @@ inline float4 clipToWhite(const global float * camera_white, float4 rgb)
     return rgb;
 }
 
+// A colour of the photo from its stored value. The last channel is the share of the pixel that has a colour. In the rest every
+// channel was blown, so it becomes neutral.
+__attribute__((always_inline))
+inline float4 photoColour(const global float * camera_white, const float4 stored)
+{
+    const float black = camera_white[STORED_BLACK];
+    const float3 rgb = (stored.xyz - black) / (1.0f - black);
+    if (stored.w >= 1.0f)
+        return (float4)(rgb, 1.0f);
+    const float3 white = vload3(0, camera_white);
+    return (float4)(mix(white * dot(rgb / white, (float3)(0.25f, 0.5f, 0.25f)), rgb, stored.w), 1.0f);
+}
+
 // The average over the area of an output pixel, which can be turned by any angle. The caller chooses an image in which
 // this area is less than 3 pixels wide.
 inline float4 readArea(
@@ -252,7 +274,7 @@ inline float4 readArea(
             if (weight > 0.0f)
             {
                 // clipped before the average, otherwise the edges of blown-out areas become pink
-                sum += weight * clipToWhite(camera_white, read_imagef(img, samplerN, (int2)(i, j)));
+                sum += weight * clipToWhite(camera_white, photoColour(camera_white, read_imagef(img, samplerN, (int2)(i, j))));
                 weights += weight;
             }
         }
@@ -285,13 +307,13 @@ inline float4 readCubic(read_only image2d_t img, const global float * camera_whi
     {
         const int2 row = first + (int2)(0, j);
         const float4 line =
-            across.x * clipToWhite(camera_white, read_imagef(img, samplerN, row)) +
-            across.y * clipToWhite(camera_white, read_imagef(img, samplerN, row + (int2)(1, 0))) +
-            across.z * clipToWhite(camera_white, read_imagef(img, samplerN, row + (int2)(2, 0))) +
-            across.w * clipToWhite(camera_white, read_imagef(img, samplerN, row + (int2)(3, 0)));
+            across.x * clipToWhite(camera_white, photoColour(camera_white, read_imagef(img, samplerN, row))) +
+            across.y * clipToWhite(camera_white, photoColour(camera_white, read_imagef(img, samplerN, row + (int2)(1, 0)))) +
+            across.z * clipToWhite(camera_white, photoColour(camera_white, read_imagef(img, samplerN, row + (int2)(2, 0)))) +
+            across.w * clipToWhite(camera_white, photoColour(camera_white, read_imagef(img, samplerN, row + (int2)(3, 0))));
         sum += (j == 0 ? down.x : j == 1 ? down.y : j == 2 ? down.z : down.w) * line;
     }
-    return max(sum, 0.0f);
+    return sum;
 }
 
 #define IS_MOVED 9
@@ -363,7 +385,7 @@ inline float4 readPhoto(
     const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
         CLK_ADDRESS_CLAMP_TO_EDGE |
         CLK_FILTER_LINEAR;
-    return read_imagef(img, samplerA, centre);
+    return photoColour(camera_white, read_imagef(img, samplerA, centre));
 }
 
 __attribute__((always_inline))
@@ -391,7 +413,7 @@ inline float4 readWithoutPurple(
     if (step == 0.0f)
         return rgb;
     const float3 white = vload3(0, camera_white);
-    const float3 colour = rgb.xyz / white;
+    const float3 colour = max(rgb.xyz / white, 0.0f);
     const float purple = min(colour.x, colour.z) - colour.y;
     if (purple <= 0.02f * colour.y)
         return rgb;
@@ -407,7 +429,8 @@ inline float4 readWithoutPurple(
         const float2 direction = (float2)(cospi(0.25f * i), sinpi(0.25f * i));
         for (int ring = 1; ring <= 3; ++ring)
         {
-            const float green = read_imagef(img, samplerA, centre + direction * (step * ring)).y / camera_white[UNCHANGED_GREEN];
+            const float green = photoColour(camera_white, read_imagef(img, samplerA, centre + direction * (step * ring))).y /
+                camera_white[UNCHANGED_GREEN];
             const float bright = smoothstep(0.7f, 1.0f, green) * (ring == 3 ? 0.6f : 1.0f);
             share = max(share, bright);
             to_bright += bright * direction;
@@ -416,7 +439,7 @@ inline float4 readWithoutPurple(
     if (share == 0.0f)
         return rgb;
     const float2 away = to_bright / max(length(to_bright), 1e-3f) * (-4.0f * step);
-    const float3 behind = clipToWhite(camera_white, read_imagef(img, samplerA, centre + away)).xyz / white;
+    const float3 behind = max(clipToWhite(camera_white, photoColour(camera_white, read_imagef(img, samplerA, centre + away))).xyz / white, 0.0f);
     const float usual = max(min(behind.x, behind.z) - behind.y, 0.0f) / max(behind.y, 1e-3f) *
         smoothstep(0.1f, 0.5f, behind.y / max(colour.y, 1e-3f));
     share *= smoothstep(0.02f, 0.15f, purple / max(colour.y, 1e-3f) - usual);
@@ -480,8 +503,8 @@ inline float4 toProPhoto(const global float * T_RGB_cam, const global float * ca
 {
     rgb = clipToWhite(camera_white + FINAL_WHITE, rgb);
     return (float4)(
-        clamp((T_RGB_cam[0] * rgb.x + T_RGB_cam[1] * rgb.y + T_RGB_cam[2] * rgb.z), 0.0f, 1.0f),
-        clamp((T_RGB_cam[3] * rgb.x + T_RGB_cam[4] * rgb.y + T_RGB_cam[5] * rgb.z), 0.0f, 1.0f),
-        clamp((T_RGB_cam[6] * rgb.x + T_RGB_cam[7] * rgb.y + T_RGB_cam[8] * rgb.z), 0.0f, 1.0f),
+        min(T_RGB_cam[0] * rgb.x + T_RGB_cam[1] * rgb.y + T_RGB_cam[2] * rgb.z, 1.0f),
+        min(T_RGB_cam[3] * rgb.x + T_RGB_cam[4] * rgb.y + T_RGB_cam[5] * rgb.z, 1.0f),
+        min(T_RGB_cam[6] * rgb.x + T_RGB_cam[7] * rgb.y + T_RGB_cam[8] * rgb.z, 1.0f),
         1.0f);
 }

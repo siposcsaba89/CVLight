@@ -82,10 +82,11 @@ namespace cvl
         /// Before the first tile. The finished colours are then multiplied by its scales(). It must stay until finish().
         void repairHighlights(Highlights & highlights, const Highlights::Photo & photo);
         int32_t tileCount() const;
-        /// The output has 16 bits and four channels. Until finish() it holds other values than colours.
+        /// The output has 16 bits and four channels. Until finish() it holds other values than colours. Black is what it stores for
+        /// black then.
         void processTile(int32_t tile, const napalm::Img & linear, float black, float white, const color::MosaicInfo & mosaic,
             RGBLinearize & demosaic, napalm::Img & output);
-        void finish(napalm::Img & output);
+        void finish(napalm::Img & output, float black);
 
         /// Instead of a picture, the same work can give what every sharpening starts from. It can be used again for a photo of the
         /// same size.
@@ -95,7 +96,7 @@ namespace cvl
         /// Ends the work and releases the memory.
         void finish(Kept & kept);
         /// Makes the picture that the whole work would make with this sharpening, bit for bit.
-        void sharpen(const Kept & kept, float sharpening, napalm::Img & output);
+        void sharpen(const Kept & kept, float sharpening, napalm::Img & output, float black);
         void releaseMemory();
     private:
         class Private;

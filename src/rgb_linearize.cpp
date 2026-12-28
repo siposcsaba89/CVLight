@@ -152,7 +152,8 @@ namespace cvl
                 settings.multipliers[1],
                 settings.multipliers[2],
                 settings.lowest,
-                settings.highest);
+                settings.highest,
+                settings.output_black);
         };
         if (mosaic_info.pattern == color::MosaicInfo::PATTERN_XTRANS)
         {

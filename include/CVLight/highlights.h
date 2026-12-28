@@ -44,7 +44,10 @@ namespace cvl
         /// the photo, places outside of the photo are mirrored, or repeated for X-Trans.
         void repair(const Photo & photo, napalm::Img & output, napalm::ImgRegion first, const HotPixels & hot_pixels);
         /// The colours of the demosaiced photo are multiplied by the scales.
-        void demosaic(const Photo & photo, napalm::Img & output, RGBLinearize & demosaic);
+        void demosaic(const Photo & photo, napalm::Img & output, RGBLinearize & demosaic, float output_black);
+        /// Sets the last channel of the demosaiced photo: 1, and less where part of a pixel has no colour because every channel
+        /// was clipped.
+        void markBlown(const Photo & photo, napalm::Img & demosaiced);
     private:
         class Private;
         std::unique_ptr<Private> m_private;

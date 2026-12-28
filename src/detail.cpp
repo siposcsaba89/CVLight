@@ -369,13 +369,13 @@ void Detail::processTile(int32_t tile, const napalm::Img & linear, float black, 
         size.x, size.y);
 }
 
-void Detail::finish(napalm::Img & output)
+void Detail::finish(napalm::Img & output, float black)
 {
     Private & p = *m_private;
     p.finishCoarseColours();
     const std::array<float, 3> scale = p.scales();
     p.run("detail_finish", output.img_size, output, output, *p.images->small_change, *p.images->noise, p.largest, p.values.colour,
-        scale[0], scale[1], scale[2]);
+        scale[0], scale[1], scale[2], black);
 }
 
 Detail::Kept Detail::reserveKept() const
@@ -403,13 +403,13 @@ void Detail::finish(Kept & kept)
     releaseMemory();
 }
 
-void Detail::sharpen(const Kept & kept, float sharpening, napalm::Img & output)
+void Detail::sharpen(const Kept & kept, float sharpening, napalm::Img & output, float black)
 {
     Private & p = *m_private;
     p.run("detail_sharpen", output.img_size, *kept.brightness, *kept.parts, *kept.colours, output, *kept.weights, GAUSS, sharpening, kept.halo,
         kept.largest);
     p.run("detail_finish", output.img_size, output, output, *kept.colour_change, *kept.noise, kept.largest, kept.colour, kept.scales[0],
-        kept.scales[1], kept.scales[2]);
+        kept.scales[1], kept.scales[2], black);
 }
 
 void Detail::releaseMemory()

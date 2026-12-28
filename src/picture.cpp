@@ -63,6 +63,6 @@ namespace cvl
             given(input.base, m_private->no_numbers), given(input.hue_sat_map, m_private->no_table),
             given(input.look_table, m_private->no_table), input.curve, given(input.look_stage, m_private->no_numbers),
             given(input.user_curve, m_private->no_curve), input.pro_photo_to_output, given(input.light, m_private->no_numbers), parts,
-            input.first_row, input.size.x, input.size.y, input.headroom, input.white, input.black, input.exposure);
+            input.first_row, input.size.x, input.size.y, input.headroom, input.exposure, input.black);
     }
 }

@@ -5,9 +5,9 @@ constant sampler_t SAMPLER = CLK_NORMALIZED_COORDS_FALSE | CLK_ADDRESS_CLAMP_TO_
 #define RADIUS 8
 #define SMALLEST_VARIANCE 0.003f
 
-/// The mean and the mean square of the root in each cell. Each weighted channel is limited to the limit times its weight.
+/// The mean and the mean square of the root in each cell. Black is what the photo stores for it. A root has no negative values. Each weighted channel is limited to the limit times its weight.
 kernel void light_base_reduce(read_only image2d_t photo, write_only image2d_t output, float red, float green, float blue,
-    float limit, int cell)
+    float limit, float black, int cell)
 {
     const int2 place = (int2)(get_global_id(0), get_global_id(1));
     const int2 size = get_image_dim(output);
@@ -22,7 +22,7 @@ kernel void light_base_reduce(read_only image2d_t photo, write_only image2d_t ou
     {
         for (int x = first.x; x < last.x; ++x)
         {
-            const float3 parts = min(read_imagef(photo, SAMPLER, (int2)(x, y)).xyz * weights, highest);
+            const float3 parts = min((read_imagef(photo, SAMPLER, (int2)(x, y)).xyz - black) / (1.0f - black) * weights, highest);
             const float brightness = max(parts.x + parts.y + parts.z, 0.0f);
             sum += (float2)(sqrt(brightness), brightness);
         }

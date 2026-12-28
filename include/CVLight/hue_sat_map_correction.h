@@ -18,14 +18,13 @@ namespace cvl
             napalm::Img * hsv_corrected_linear_RGB, /// hsv corrected linear RGB
             napalm::Buffer * d_RGB_cam, /// cam rgb to adbobe pro RGB matrix
             /// cam rgb of white, to which brighter values are clipped, then 1 to keep their hue or 0. The same again for the
-            /// finished colour. Then two numbers for readWithoutPurple()
+            /// finished colour. Then two numbers for readWithoutPurple() and what the photo stores for black
             napalm::Buffer * d_camera_white,
             /// 9 numbers of a matrix from the output to the photo, then two flags and the numbers for the lens, see readPhoto()
             napalm::Buffer * d_T_Sensor_Preview,
             const napalm::Img * d_hue_sat_map_corr,
-            float white,
-            float black,
-            float min_black,
+            float exposure, /// a factor
+            float black, /// share of the exposed white that is taken away
             const napalm::Img * d_look_table,
             int32_t device_queue_id = 0,
             int32_t first_row = 0, /// row of the whole output where the output image starts

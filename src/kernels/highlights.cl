@@ -137,6 +137,24 @@ INLINE float2 coloursAt(global const float * colours, int columns, int rows, int
         mix(vload2(last.y * columns + first.x, colours), vload2(last.y * columns + last.x, colours), share.x), share.y);
 }
 
+/// For each channel the weights of the pixels around, the sums of their values and the weights of those that are not clipped.
+/// Bright neighbours count more, because dark ones belong to something else than this pixel.
+INLINE void addAround(read_only image2d_t linear_photo, int x, int y, int width, int height, int pattern, const uint * table,
+    float black, float clipped, float * weights, float * sums, float * open)
+{
+    for (int i = 0; i < 25; ++i)
+    {
+        const int right = i % 5 - 2, down = i / 5 - 2;
+        const int column = inside(x + right, width, pattern), row = inside(y + down, height, pattern);
+        const int channel = pattern == XTRANS ? xtransChannelAt(column, row, table) : channelAt(column, row, pattern);
+        const float value = max(rawAt(linear_photo, column, row, black), 1e-4f);
+        const float weight = value * value * value * exp(-0.5f * (float)(right * right + down * down));
+        weights[channel] += weight;
+        sums[channel] += weight * value;
+        open[channel] += value < clipped ? weight : 0.0f;
+    }
+}
+
 /// Limits hot pixels like detail_repair, then replaces clipped values. The colours are log(green / red) and log(blue / red).
 kernel void highlight_repair(read_only image2d_t linear_photo, write_only image2d_t output, global const float * colours,
     int columns, int rows, int first_x, int first_y, int width, int height, int pattern, uint table_0, uint table_1, uint table_2,
@@ -172,19 +190,8 @@ kernel void highlight_repair(read_only image2d_t linear_photo, write_only image2
     float balanced = own * multiplier;
     if (own >= clipped)
     {
-        // The averages prefer bright neighbours, because dark ones belong to something else than this pixel.
         float weights[3] = {0.0f, 0.0f, 0.0f}, sums[3] = {0.0f, 0.0f, 0.0f}, open[3] = {0.0f, 0.0f, 0.0f};
-        for (int i = 0; i < 25; ++i)
-        {
-            const int right = i % 5 - 2, down = i / 5 - 2;
-            const int column = inside(x + right, width, pattern), row = inside(y + down, height, pattern);
-            const int other = is_xtrans ? xtransChannelAt(column, row, table) : channelAt(column, row, pattern);
-            const float value = max(rawAt(linear_photo, column, row, black), 1e-4f);
-            const float weight = value * value * value * exp(-0.5f * (float)(right * right + down * down));
-            weights[other] += weight;
-            sums[other] += weight * value;
-            open[other] += value < clipped ? weight : 0.0f;
-        }
+        addAround(linear_photo, x, y, width, height, pattern, table, black, clipped, weights, sums, open);
         const int a = channel == 0 ? 1 : 0, b = channel == 2 ? 1 : 2;
         const float raw_a = sums[a] / weights[a], raw_b = sums[b] / weights[b];
         const float open_a = open[a] / weights[a], open_b = open[b] / weights[b];
@@ -205,4 +212,21 @@ kernel void highlight_repair(read_only image2d_t linear_photo, write_only image2
         balanced = clamp(mix(1.0f, estimate, known), min(balanced, 1.0f), 1.0f);
     }
     write_imagef(output, place, (is_balanced ? balanced : balanced / multiplier) * scale + offset);
+}
+
+/// The last channel of the demosaiced photo becomes the share of each pixel that has a colour. Where all channels are clipped
+/// it is 0.
+kernel void highlight_mark(read_only image2d_t linear_photo, read_only image2d_t photo, write_only image2d_t output, int pattern,
+    uint table_0, uint table_1, uint table_2, float black, float clipped)
+{
+    const int2 place = (int2)(get_global_id(0), get_global_id(1));
+    const int2 size = get_image_dim(output);
+    if (place.x >= size.x || place.y >= size.y)
+        return;
+    const uint table[3] = {table_0, table_1, table_2};
+    float weights[3] = {0.0f, 0.0f, 0.0f}, sums[3] = {0.0f, 0.0f, 0.0f}, open[3] = {0.0f, 0.0f, 0.0f};
+    addAround(linear_photo, place.x, place.y, size.x, size.y, pattern, table, black, clipped, weights, sums, open);
+    const float share = max(open[0] / weights[0], max(open[1] / weights[1], open[2] / weights[2]));
+    if (share < 1.0f)
+        write_imagef(output, place, (float4)(read_imagef(photo, SAMPLER, place).xyz, share));
 }

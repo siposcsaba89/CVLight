@@ -307,27 +307,6 @@ inline float GammaCompress_sRGB(float x)
         return 1.055f * pow(x, 1.0f / 2.4f) - 0.055f;
 }
 
-// unused copy of tone_mapping.cl's exposureTone; see there (only negative exposure applies)
-float exposureTone(float x, float exposure)
-{
-    if (exposure < 0.0f)
-    {
-        const float slope = pow(2.0f, exposure);
-        const float a = 16.0f / 9.0f * (1.0f - slope);
-        const float b = slope - 0.5f * a;
-        const float c = 1.0f - a - b;
-        if (x <= 0.25f)
-            return x * slope;
-        else
-            return (a * x + b) * x + c;
-    }
-    else
-    {
-        return x;
-    }
-}
-
-
 //inline float4 hue_sat_correction(
 //    read_only image3d_t hue_sat_map,
 //    int hue_division,
@@ -379,7 +358,8 @@ void dfpd_demosaic_image_image_avalue_kernel(
     float green,
     float blue,
     float lowest,
-    float highest)
+    float highest,
+    float output_black)
 {
     // global size is rounded up to a multiple of THREADS_PER_BLOCK; every work-item
     // must still take part in the tile load / barriers, only the final write is guarded.
@@ -412,6 +392,6 @@ void dfpd_demosaic_image_image_avalue_kernel(
     {
         const int index = i + j * s_w;
         const float3 colour = ((float3)(R[index], G_v[index], B[index]) - LOCAL_BLACK) / (LOCAL_RANGE * multipliers);
-        write_imagef(rgb_out, (int2)(ii, jj), (float4)(clamp(colour, lowest, highest), 1.0f));
+        write_imagef(rgb_out, (int2)(ii, jj), (float4)(clamp(output_black + (1.0f - output_black) * colour, lowest, highest), 1.0f));
     }
 }

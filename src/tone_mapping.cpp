@@ -27,7 +27,6 @@ namespace cvl
     void ToneMapping::operator()(
         const napalm::Img * pro_photo_RGB, /// pro photo hsv corrected RGB
         napalm::Img * sRGB_out, /// sRGB output
-        float tone_exposure,
         const napalm::Img * d_tone_mapping_table,
         const napalm::Img * d_user_curve,
         //final rgb params
@@ -49,7 +48,6 @@ namespace cvl
                 napalm::ImgRegion(loc_size_x, loc_size_y),
                 pro_photo_RGB,
                 sRGB_out,
-                tone_exposure,
                 d_tone_mapping_table,
                 d_user_curve,
                 d_Final_RGB,
@@ -64,7 +62,6 @@ namespace cvl
                 napalm::ImgRegion(loc_size_x, loc_size_y),
                 pro_photo_RGB,
                 sRGB_out,
-                tone_exposure,
                 d_tone_mapping_table,
                 d_user_curve,
                 d_Final_RGB,
@@ -78,7 +75,6 @@ namespace cvl
                 napalm::ImgRegion(loc_size_x, loc_size_y),
                 pro_photo_RGB,
                 sRGB_out,
-                tone_exposure,
                 d_tone_mapping_table,
                 d_Final_RGB,
                 int32_t(keeps_hue));
@@ -88,7 +84,6 @@ namespace cvl
     void ToneMapping::applyLook(
         const napalm::Img * pro_photo_RGB,
         napalm::Img * sRGB_out,
-        float exposure,
         const napalm::Img * d_look_curve,
         napalm::Buffer * d_look_stage,
         const napalm::Img * d_user_curve,
@@ -105,7 +100,6 @@ namespace cvl
                 napalm::ImgRegion(loc_size, loc_size),
                 pro_photo_RGB,
                 sRGB_out,
-                exposure,
                 d_look_curve,
                 d_look_stage,
                 d_user_curve,
@@ -119,7 +113,6 @@ namespace cvl
                 napalm::ImgRegion(loc_size, loc_size),
                 pro_photo_RGB,
                 sRGB_out,
-                exposure,
                 d_look_curve,
                 d_look_stage,
                 d_user_curve,

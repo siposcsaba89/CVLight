@@ -21,9 +21,11 @@ inline float4 unpack(uint2 packed)
     return (float4)((float)(packed.x & 0xffffu), (float)(packed.x >> 16), (float)(packed.y & 0xffffu), (float)(packed.y >> 16)) / 65535.0f;
 }
 
-inline float3 root(float4 colour)
+/// Values below black get the negative root, so that the mean of noise stays. Black is what the photo stores for black.
+inline float3 root(float4 stored, float black)
 {
-    return sqrt(max(colour.xyz, 0.0f));
+    const float3 colour = (stored.xyz - black) / (1.0f - black);
+    return sign(colour) * sqrt(fabs(colour));
 }
 
 inline void fillTerms(float x, float y, float * terms)
@@ -67,7 +69,7 @@ inline bool isUsable(int2 pixel, int2 size, global const float4 * spots, int fir
 /// The mean difference in each sector of the ring around the spot, and how many samples it has. Spots from the next one to the
 /// last one are not repaired yet, so they are left out.
 kernel void retouch_border(read_only image2d_t photo, global const float4 * spots, global float4 * border, int current, int last,
-    int across, int down, float inner, float outer)
+    int across, int down, float inner, float outer, float black)
 {
     const int sector = get_global_id(0);
     if (sector >= SECTORS)
@@ -84,7 +86,7 @@ kernel void retouch_border(read_only image2d_t photo, global const float4 * spot
         const int2 pixel = convert_int2(floor(centre + radius * (float2)(native_cos(angle), native_sin(angle))));
         if (!isUsable(pixel, size, spots, current + 1, last) || !isUsable(pixel + offset, size, spots, current + 1, last))
             continue;
-        sum += root(read_imagef(photo, SAMPLER, pixel)) - root(read_imagef(photo, SAMPLER, pixel + offset));
+        sum += root(read_imagef(photo, SAMPLER, pixel), black) - root(read_imagef(photo, SAMPLER, pixel + offset), black);
         ++count;
     }
     border[sector] = (float4)(count > 0 ? sum / (float)count : (float3)(0.0f), (float)count);
@@ -169,7 +171,7 @@ kernel void retouch_fit(global const float4 * border, global float4 * result)
 
 /// Writes the repaired pixels of the box. Those that the spot does not reach stay exactly as they are.
 kernel void retouch_patch(read_only image2d_t photo, global const float4 * correction, global uint2 * output, int left, int top,
-    int width, int height, int across, int down, float centre_x, float centre_y, float radius, float reach, float ring)
+    int width, int height, int across, int down, float centre_x, float centre_y, float radius, float reach, float ring, float black)
 {
     const int2 place = (int2)(get_global_id(0), get_global_id(1));
     if (place.x >= width || place.y >= height)
@@ -183,13 +185,14 @@ kernel void retouch_patch(read_only image2d_t photo, global const float4 * corre
     {
         float terms[TERMS];
         fillTerms(away.x / ring, away.y / ring, terms);
-        float3 value = root(read_imagef(photo, SAMPLER, pixel + (int2)(across, down)));
+        const float4 source = read_imagef(photo, SAMPLER, pixel + (int2)(across, down));
+        float3 value = root(source, black);
         for (int i = 0; i < TERMS; ++i)
             value += terms[i] * correction[i].xyz;
-        value = max(value, 0.0f);
         const float share = clamp((distance_to_centre - radius) / (reach - radius), 0.0f, 1.0f);
         const float weight = 1.0f - share * share * (3.0f - 2.0f * share);
-        result.xyz = clamp(mix(old.xyz, value * value, weight), 0.0f, 1.0f);
+        const float4 repaired = (float4)(black + (1.0f - black) * value * fabs(value), source.w);
+        result = clamp(mix(old, repaired, weight), 0.0f, 1.0f);
     }
     output[place.y * width + place.x] = pack(result);
 }
