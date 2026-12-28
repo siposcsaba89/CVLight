@@ -161,17 +161,23 @@ kernel void detail_difference(read_only image2d_t larger, read_only image2d_t sm
         at(larger, first + (int2)(0, 1)) + at(larger, first + (int2)(1, 1))));
 }
 
+/// Instead of an array: the driver of the Adreno 830 calculates wrong with arrays whose index is only known at run time.
+INLINE float componentOf(float4 values, int index)
+{
+    return index == 0 ? values.x : index == 1 ? values.y : index == 2 ? values.z : values.w;
+}
+
 /// Adds the difference, enlarged to twice its size with a bicubic filter.
 kernel void detail_add_larger(read_only image2d_t input, read_only image2d_t difference, write_only image2d_t output)
 {
     const int2 place = (int2)(get_global_id(0), get_global_id(1));
-    const float near[4] = {-0.03515625f, 0.26171875f, 0.87890625f, -0.10546875f};
-    const int2 odd = place & 1;
+    const float4 near = (float4)(-0.03515625f, 0.26171875f, 0.87890625f, -0.10546875f);
     const int2 first = (place + 1) / 2 - 2;
+    const float4 columns = (place.x & 1) ? near.wzyx : near, rows = (place.y & 1) ? near.wzyx : near;
     float sum = 0.0f;
     for (int row = 0; row < 4; ++row)
         for (int column = 0; column < 4; ++column)
-            sum += at(difference, first + (int2)(column, row)).x * near[odd.x ? 3 - column : column] * near[odd.y ? 3 - row : row];
+            sum += at(difference, first + (int2)(column, row)).x * componentOf(columns, column) * componentOf(rows, row);
     write_imagef(output, place, at(input, place).x + sum);
 }
 
