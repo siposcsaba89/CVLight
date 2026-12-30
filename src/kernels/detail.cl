@@ -89,10 +89,18 @@ kernel void detail_part_of_xtrans(read_only image2d_t linear_photo, write_only i
 }
 
 /// A symmetric filter in one direction. The weights start with the one of the middle.
+/// Only the part of the tile that is needed, with an edge for the steps after it.
+INLINE bool isOutside(int2 place, int2 size, int edge)
+{
+    return any(place < edge) || any(place >= size - edge);
+}
+
 kernel void detail_blur(read_only image2d_t input, write_only image2d_t output, global const float * weights, int first_weight,
-    int radius, int step_x, int step_y)
+    int radius, int step_x, int step_y, int edge)
 {
     const int2 place = (int2)(get_global_id(0), get_global_id(1));
+    if (isOutside(place, get_image_dim(input), edge))
+        return;
     float4 sum = at(input, place) * weights[first_weight];
     for (int i = 1; i <= radius; ++i)
     {
@@ -146,10 +154,11 @@ kernel void detail_half(read_only image2d_t input, write_only image2d_t output)
         at(input, first + (int2)(1, 1))));
 }
 
-kernel void detail_removed(read_only image2d_t before, read_only image2d_t after, write_only image2d_t output)
+kernel void detail_removed(read_only image2d_t before, read_only image2d_t after, write_only image2d_t output, int edge)
 {
     const int2 place = (int2)(get_global_id(0), get_global_id(1));
-    write_imagef(output, place, at(before, place) - at(after, place));
+    if (!isOutside(place, get_image_dim(before), edge))
+        write_imagef(output, place, at(before, place) - at(after, place));
 }
 
 /// What the filter of the smaller image changed against the larger one.
@@ -224,11 +233,11 @@ kernel void detail_colour_level(read_only image2d_t input, read_only image2d_t l
 
 /// Keeps the part of the taken colours that is stronger than the noise.
 kernel void detail_colour_keep(read_only image2d_t taken, read_only image2d_t local_mean, global float * kept, global const float * noise,
-    int level, int step, float strength, float limit)
+    int level, int step, float strength, float limit, int edge)
 {
     const int2 place = (int2)(get_global_id(0), get_global_id(1));
     const int2 size = get_image_dim(taken);
-    if (place.x >= size.x || place.y >= size.y)
+    if (isOutside(place, size, edge))
         return;
     const float rest[3] = {0.75f, 0.19f, 0.06f};
     const float share = level < BANDS - 1 ? 1.0f : rest[level - BANDS + 1];
@@ -273,6 +282,84 @@ kernel void detail_colour_change(read_only image2d_t before, read_only image2d_t
         return;
     const float2 change = vload2(place.y * size.x + place.x, kept) + at(smooth, place).xy - at(before, place).xy;
     write_imagef(output, place, (float4)(change, 0.0f, 0.0f));
+}
+
+/// Red, green and blue without noise, as shot.
+INLINE float3 cleanColour(int2 place, read_only image2d_t clean, read_only image2d_t smooth, global const float * kept, float offset)
+{
+    const int2 size = get_image_dim(clean);
+    const int2 inside = clamp(place, (int2)(0, 0), size - 1);
+    const float root = at(clean, inside).x;
+    const float2 difference = (vload2(inside.y * size.x + inside.x, kept) + at(smooth, inside).xy) * 2.0f * sqrt(max(root * root, 0.25f * offset));
+    const float green = root * root - offset - 0.25f * (difference.x + difference.y);
+    return (float3)(green + difference.x, green, green + difference.y);
+}
+
+/// fringes: centre x and y, 1 / unit, 7 terms of red, x and y by which all of red is moved, the same for blue, as in readPhoto().
+INLINE float2 movedBy(float2 place, global const float * fringes, global const float * terms)
+{
+    const float2 from_centre = place - vload2(0, fringes);
+    const float distance = length(from_centre) * fringes[2];
+    float change = 0.0f;
+    for (int i = 6; i >= 0; --i)
+        change = change * distance + terms[i];
+    return clamp(from_centre * change + (float2)(terms[7], terms[8]), -23.0f, 23.0f);
+}
+
+kernel void detail_clean_colours(read_only image2d_t clean, read_only image2d_t smooth, global const float * kept, write_only image2d_t output,
+    global const float * noise, int edge)
+{
+    const int2 place = (int2)(get_global_id(0), get_global_id(1));
+    if (!isOutside(place, get_image_dim(clean), edge))
+        write_imagef(output, place, (float4)(cleanColour(place, clean, smooth, kept, noise[3]), at(clean, place).x));
+}
+
+INLINE float greenBetween(read_only image2d_t colours, float2 place)
+{
+    const float2 corner = floor(place);
+    const float2 part = place - corner;
+    const int2 first = convert_int2(corner);
+    const float upper = mix(at(colours, first).y, at(colours, first + (int2)(1, 0)).y, part.x);
+    const float lower = mix(at(colours, first + (int2)(0, 1)).y, at(colours, first + (int2)(1, 1)).y, part.x);
+    return mix(upper, lower, part.y);
+}
+
+/// Red and blue without the green of the place where they would be without the fringes of the lens.
+kernel void detail_edges(read_only image2d_t colours, write_only image2d_t output, global const float * noise, global const float * fringes,
+    int first_x, int first_y, int edge)
+{
+    const int2 place = (int2)(get_global_id(0), get_global_id(1));
+    if (isOutside(place, get_image_dim(colours), edge))
+        return;
+    const float4 colour = at(colours, place);
+    const float2 in_photo = convert_float2(place + (int2)(first_x, first_y)) + 0.5f;
+    const float2 own = convert_float2(place);
+    const float red = greenBetween(colours, own - movedBy(in_photo, fringes, fringes + 3));
+    const float blue = greenBetween(colours, own - movedBy(in_photo, fringes, fringes + 12));
+    const float2 difference = (colour.xz - (float2)(red, blue)) * (0.5f / sqrt(max(colour.w * colour.w, 0.25f * noise[3])));
+    write_imagef(output, place, (float4)(difference, 0.0f, 0.0f));
+}
+
+#define ORDER(a, b) { const float2 lower = min(v##a, v##b); v##b = max(v##a, v##b); v##a = lower; }
+
+/// The demosaicing guesses wrong colours on fine details. They stand alone among the pixels around them. A real thin line has at least two
+/// more pixels of its colour there, so only what goes beyond the third lowest and the third highest of nine is taken away.
+kernel void detail_edges_clean(read_only image2d_t edges, global float * kept, int edge)
+{
+    const int2 place = (int2)(get_global_id(0), get_global_id(1));
+    const int2 size = get_image_dim(edges);
+    if (isOutside(place, size, edge))
+        return;
+    const float2 own = at(edges, place).xy;
+    float2 v0 = at(edges, place + (int2)(-2, -2)).xy, v1 = at(edges, place + (int2)(0, -2)).xy, v2 = at(edges, place + (int2)(2, -2)).xy;
+    float2 v3 = at(edges, place + (int2)(-2, 0)).xy, v4 = own, v5 = at(edges, place + (int2)(2, 0)).xy;
+    float2 v6 = at(edges, place + (int2)(-2, 2)).xy, v7 = at(edges, place + (int2)(0, 2)).xy, v8 = at(edges, place + (int2)(2, 2)).xy;
+    ORDER(0, 1); ORDER(3, 4); ORDER(6, 7); ORDER(1, 2); ORDER(4, 5); ORDER(7, 8);
+    ORDER(0, 1); ORDER(3, 4); ORDER(6, 7); ORDER(0, 3); ORDER(3, 6); ORDER(0, 3);
+    ORDER(1, 4); ORDER(4, 7); ORDER(1, 4); ORDER(2, 5); ORDER(5, 8); ORDER(2, 5);
+    ORDER(1, 3); ORDER(5, 7); ORDER(2, 6); ORDER(2, 3); ORDER(5, 6);
+    const int index = place.y * size.x + place.x;
+    vstore2(vload2(index, kept) + clamp(own, v2, v6) - own, index, kept);
 }
 
 /// What a tile knows about a pixel before it is sharpened.

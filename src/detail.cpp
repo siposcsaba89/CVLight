@@ -29,6 +29,8 @@ constexpr float NOTHING = -1e9f;
 constexpr int32_t WAVELET = 0, GAUSS = 3, MEAN = 8; /// where the weights start
 constexpr int32_t MEAN_RADIUS = 6;
 constexpr int32_t BLUR_RADIUS = 4; /// before the sharpening
+constexpr int32_t EDGE_REACH = 2; /// of the median against false colours
+constexpr int32_t LARGEST_SHIFT = 24; /// of red and blue by the lens, with the pixels between which it is read
 
 std::vector<float> blurWeights()
 {
@@ -78,7 +80,7 @@ public:
         std::array<Image, 2> small_smooth;
         Image small_colours, small_mean, small_taken, small_change;
         Buffer small_kept;
-        Buffer noise, weights, blocks, settings;
+        Buffer noise, weights, blocks, settings, fringes;
     };
 
     Image image(napalm::ImgChannelFormat channels, Region size) const
@@ -99,10 +101,11 @@ public:
         steps(kernel)(0, size.getBlocks(GROUP, GROUP), Region(GROUP, GROUP), std::forward<Arguments>(arguments)...);
     }
 
-    void blur(const napalm::Img & input, napalm::Img & between, napalm::Img & output, int32_t first_weight, int32_t radius, int32_t step)
+    void blur(const napalm::Img & input, napalm::Img & between, napalm::Img & output, int32_t first_weight, int32_t radius, int32_t step,
+        int32_t edge = 0)
     {
-        run("detail_blur", output.img_size, input, between, *images->weights, first_weight, radius, step, 0);
-        run("detail_blur", output.img_size, between, output, *images->weights, first_weight, radius, 0, step);
+        run("detail_blur", output.img_size, input, between, *images->weights, first_weight, radius, step, 0, std::max(edge - radius * step, 0));
+        run("detail_blur", output.img_size, between, output, *images->weights, first_weight, radius, 0, step, edge);
     }
 
     void filterBlocks(Scale & scale, int32_t index)
@@ -138,12 +141,13 @@ public:
         }
     }
 
-    void colourLevel(int32_t level, int32_t step, const napalm::Img & input, napalm::Img & smooth, napalm::Img & mean, napalm::Img & taken, napalm::Buffer & kept)
+    void colourLevel(int32_t level, int32_t step, const napalm::Img & input, napalm::Img & smooth, napalm::Img & mean, napalm::Img & taken, napalm::Buffer & kept,
+        int32_t edge = 0)
     {
         run("detail_colour_level", taken.img_size, input, mean, smooth, taken, *images->noise, level, step, values.colour_strength,
             values.colour_range_brightness, values.colour_range);
         run("detail_colour_keep", taken.img_size, taken, mean, kept, *images->noise, level, ENERGY_STEPS[level], values.colour_strength,
-            values.colour_limits[level]);
+            values.colour_limits[level], edge);
     }
 
     /// What a tile stores of the photo.
@@ -257,6 +261,7 @@ void Detail::start(Region photo_size, int32_t tile_size, const DetailNoise & noi
     }
     p.noise = noise;
     p.values = values;
+    p.images->fringes = p.buffer({values.fringes.begin(), values.fringes.end()});
 
     std::vector<float> model(noise.multipliers.begin(), noise.multipliers.end());
     model.push_back(noise.brightness_offset);
@@ -350,16 +355,26 @@ void Detail::Private::calculateTile(const Part & part, const napalm::Img & linea
     if (values.colour > 0.0f)
     {
         for (int32_t level = 0; level < FINE_LEVELS; ++level)
-            colourLevel(level, 1 << level, *images->smooth[level % 2], *images->smooth[1 - level % 2], *images->mean, *images->taken, *images->kept);
+            colourLevel(level, 1 << level, *images->smooth[level % 2], *images->smooth[1 - level % 2], *images->mean, *images->taken, *images->kept,
+                MARGIN - EDGE_REACH - LARGEST_SHIFT);
         const Region small = Region(size).getBlocks(SMALL, SMALL);
         for (const auto & [from, to] : {std::pair(&images->smooth[1], &images->small_colours), std::pair(&images->mean, &images->small_mean)})
             run("detail_colour_small", small, **from, **to, MARGIN, first.x / SMALL, first.y / SMALL, small.x, small.y);
+        if (mosaic.pattern != color::MosaicInfo::PATTERN_LINEAR)
+        {
+            run("detail_clean_colours", full, *scale.clean, *images->smooth[1], *images->kept, *images->smooth[0], *images->noise,
+                MARGIN - EDGE_REACH - LARGEST_SHIFT);
+            run("detail_edges", full, *images->smooth[0], *images->taken, *images->noise, *images->fringes, first.x - MARGIN, first.y - MARGIN,
+                MARGIN - EDGE_REACH);
+            run("detail_edges_clean", full, *images->taken, *images->kept, MARGIN);
+        }
     }
 
-    blur(*scale.clean, *images->work, *images->blurred, GAUSS, BLUR_RADIUS, 1);
-    run("detail_removed", full, *scale.input, *scale.clean, *scale.pilot);
+    blur(*scale.clean, *images->work, *images->blurred, GAUSS, BLUR_RADIUS, 1, MARGIN - 1);
+    const auto edge_of = [&](size_t level) { return MARGIN - ((2 << images->grain.size()) - (2 << level)); };
+    run("detail_removed", full, *scale.input, *scale.clean, *scale.pilot, edge_of(0));
     for (size_t level = 0; level < images->grain.size(); ++level)
-        blur(level == 0 ? *scale.pilot : *images->grain[level - 1], *images->work, *images->grain[level], WAVELET, 2, 1 << level);
+        blur(level == 0 ? *scale.pilot : *images->grain[level - 1], *images->work, *images->grain[level], WAVELET, 2, 1 << level, edge_of(level + 1));
 }
 
 void Detail::processTile(int32_t tile, const napalm::Img & linear, float black, float white, const color::MosaicInfo & mosaic, RGBLinearize & demosaic,
