@@ -112,10 +112,10 @@ public:
     {
         const Region groups = scale.clean->img_size.getBlocks(32, 32);
         const int32_t table = index * 128;
-        blocks("detail_dct")(0, groups, Region(32, 1), *scale.input, *scale.variance, *scale.input, *scale.pilot, *images->blocks,
-            table, 0, values.threshold * values.threshold);
-        blocks("detail_dct")(0, groups, Region(32, 1), *scale.input, *scale.variance, *scale.pilot, *scale.clean, *images->blocks,
-            table, 1, values.second_pass);
+        blocks("detail_dct_first")(0, groups, Region(32, 1), *scale.input, *scale.variance, *scale.input, *scale.pilot, *images->blocks,
+            table, values.threshold * values.threshold);
+        blocks("detail_dct_second")(0, groups, Region(32, 1), *scale.input, *scale.variance, *scale.pilot, *scale.clean, *images->blocks,
+            table, values.second_pass);
     }
 
     void cleanBrightness()

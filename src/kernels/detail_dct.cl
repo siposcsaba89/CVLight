@@ -98,12 +98,10 @@ typedef struct
 /// table: the variance of each coefficient of flat noise with the variance 1, then the same with the weights of the limit.
 /// Both are transposed, because the block is. Reading it from the global memory for each block took a third of the time.
 /// The first pass writes its estimate and the input. For the second one this image is the pilot.
-kernel __attribute__((reqd_work_group_size(WORKERS, 1, 1)))
-void detail_dct(read_only image2d_t input, read_only image2d_t variance, read_only image2d_t pilot, write_only image2d_t output,
-    global const float * table, int table_start, int with_pilot, float limit)
+__attribute__((always_inline))
+inline void cleanBlocks(read_only image2d_t input, read_only image2d_t variance, read_only image2d_t pilot, write_only image2d_t output,
+    global const float * table, const int table_start, const float limit, const int with_pilot, local float2 * sums, local float4 * limits)
 {
-    local float2 sums[SIDE * SIDE];
-    local float4 limits[WORKERS];
     const int id = get_local_id(0);
     const int2 origin = (int2)(get_group_id(0), get_group_id(1)) * AREA + FIRST;
     for (int i = id; i < SIDE * SIDE; i += WORKERS)
@@ -228,3 +226,21 @@ void detail_dct(read_only image2d_t input, read_only image2d_t variance, read_on
             write_imagef(output, target, (float4)(sums[at].x / sums[at].y, with_pilot ? 0.0f : PIXEL(input, target.x, target.y), 0.0f, 0.0f));
     }
 }
+
+// Two kernels, because one for both passes keeps the numbers of both in registers. Chips of Intel have too few for that.
+#define ARGUMENTS read_only image2d_t input, read_only image2d_t variance, read_only image2d_t pilot, write_only image2d_t output, \
+    global const float * table, int table_start, float limit
+#define PASS(with_pilot) \
+{ \
+    local float2 sums[SIDE * SIDE]; \
+    local float4 limits[WORKERS]; \
+    cleanBlocks(input, variance, pilot, output, table, table_start, limit, with_pilot, sums, limits); \
+}
+
+kernel __attribute__((reqd_work_group_size(WORKERS, 1, 1)))
+void detail_dct_first(ARGUMENTS)
+PASS(0)
+
+kernel __attribute__((reqd_work_group_size(WORKERS, 1, 1)))
+void detail_dct_second(ARGUMENTS)
+PASS(1)
