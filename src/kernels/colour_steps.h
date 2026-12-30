@@ -578,14 +578,27 @@ inline float4 readCorrected(
     return rgb;
 }
 
+// The matrix of a camera gives very saturated lights, like blue ones, colours that do not exist, some with a brightness below 0. They are
+// brought to the edge of the working space, softly from SATURATED on. The blue of the screen stays as it is. Noise near black does too.
+#define SATURATED 0.97f
+#define NEARLY_BLACK 0.01f
+__attribute__((always_inline))
+inline float3 toExistingColour(const float3 colour)
+{
+    const float highest = max(colour.x, max(colour.y, colour.z));
+    const float unit = max(highest, NEARLY_BLACK);
+    const float3 beyond = max((highest - colour) / unit - SATURATED, 0.0f);
+    return colour + unit * (beyond - beyond / (1.0f + beyond / (1.0f - SATURATED)));
+}
+
 // The matrix contains the white balance, so a channel is blown out above its value for white, not above 1.
 __attribute__((always_inline))
 inline float4 toProPhoto(const global float * T_RGB_cam, const global float * camera_white, float4 rgb)
 {
     rgb = clipToWhite(camera_white + FINAL_WHITE, rgb);
-    return (float4)(
-        min(T_RGB_cam[0] * rgb.x + T_RGB_cam[1] * rgb.y + T_RGB_cam[2] * rgb.z, 1.0f),
-        min(T_RGB_cam[3] * rgb.x + T_RGB_cam[4] * rgb.y + T_RGB_cam[5] * rgb.z, 1.0f),
-        min(T_RGB_cam[6] * rgb.x + T_RGB_cam[7] * rgb.y + T_RGB_cam[8] * rgb.z, 1.0f),
-        1.0f);
+    const float3 colour = (float3)(
+        T_RGB_cam[0] * rgb.x + T_RGB_cam[1] * rgb.y + T_RGB_cam[2] * rgb.z,
+        T_RGB_cam[3] * rgb.x + T_RGB_cam[4] * rgb.y + T_RGB_cam[5] * rgb.z,
+        T_RGB_cam[6] * rgb.x + T_RGB_cam[7] * rgb.y + T_RGB_cam[8] * rgb.z);
+    return (float4)(min(toExistingColour(colour), 1.0f), 1.0f);
 }
