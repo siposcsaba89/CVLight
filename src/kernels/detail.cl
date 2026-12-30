@@ -292,6 +292,27 @@ INLINE float sharpened(Pixel p, float amount, float halo)
     return clamp(y + amount * p.share * (y - p.blurred), min(p.low - range, y), max(p.high + range, y)) - y + p.rest;
 }
 
+/// The median of the colours around a pixel. The demosaicing guesses wrong colours on fine details, and those are thinner than the 5 pixels it reaches over.
+INLINE float2 colourAround(int2 place, int width, read_only image2d_t smooth, global const float * kept)
+{
+    const int pairs[19][2] = {{1, 2}, {4, 5}, {7, 8}, {0, 1}, {3, 4}, {6, 7}, {1, 2}, {4, 5}, {7, 8}, {0, 3}, {5, 8}, {4, 7}, {3, 6}, {1, 4},
+        {2, 5}, {4, 7}, {4, 2}, {6, 4}, {4, 2}};
+    float2 values[9];
+    for (int i = 0; i < 9; ++i)
+    {
+        const int2 other = place + 2 * (int2)(i % 3 - 1, i / 3 - 1);
+        values[i] = vload2(other.y * width + other.x, kept) + at(smooth, other).xy;
+    }
+    for (int i = 0; i < 19; ++i)
+    {
+        const float2 one = values[pairs[i][0]];
+        const float2 two = values[pairs[i][1]];
+        values[pairs[i][0]] = min(one, two);
+        values[pairs[i][1]] = max(one, two);
+    }
+    return values[4];
+}
+
 INLINE Pixel pixelAt(int2 place, read_only image2d_t colours, read_only image2d_t clamped, read_only image2d_t clean, read_only image2d_t blurred,
     read_only image2d_t variances, read_only image2d_t local_mean, read_only image2d_t grain_1, read_only image2d_t grain_2,
     read_only image2d_t grain_3, read_only image2d_t grain_4, read_only image2d_t smooth, global const float * kept,
@@ -339,7 +360,7 @@ INLINE Pixel pixelAt(int2 place, read_only image2d_t colours, read_only image2d_
     const float2 own = (float2)(colour.x - colour.y, colour.z - colour.y) * (0.5f / sqrt(max(root * root, 0.25f * noise[3])));
     float2 difference = own;
     if (colour_opacity > 0.0f)
-        difference = mix(own, vload2(place.y * get_image_width(clean) + place.x, kept) + at(smooth, place).xy, colour_opacity);
+        difference = mix(own, colourAround(place, get_image_width(clean), smooth, kept), colour_opacity);
     p.colour = (float3)(root / largest, difference / (4.0f * largest) + 0.5f);
     return p;
 }
