@@ -211,9 +211,7 @@ inline float3 whitened(const float3 colour, const float highest, const float lea
     const float darker = brightness / highest;
     const float as_bright = brightness >= 1.0f ? 1.0f : (brightness - darker) / (1.0f - darker);
     const float neutral = max(min(as_bright, 1.0f - exp(FADE_TO_WHITE * (1.0f - highest))), least);
-    const float3 faded = mix(colour / highest, (float3)(1.0f), neutral);
-    const float3 positive = max(colour, 0.0f);
-    return mix(faded, min(positive, 1.0f), warmShare(positive, highest) * (1.0f - least));
+    return mix(colour / highest, (float3)(1.0f), neutral);
 }
 
 __attribute__((always_inline))

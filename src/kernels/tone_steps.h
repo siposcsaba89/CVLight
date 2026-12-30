@@ -14,7 +14,17 @@ inline float sampleTable(read_only image1d_t table, float x)
     return read_imagef(table, linear_sampler, x * (get_image_width(table) - 1.0f) + 0.5f).x;
 }
 
-// A colour above white loses saturation instead of changing its hue, like clipToWhite() in hsv_map_correct.cl.
+// How much of a colour above white is cut at white in each channel. White light added to orange gives pink, so this is 1 for saturated red,
+// orange and yellow, and 0 for nearly neutral colours such as the sky around the sun.
+__attribute__((always_inline))
+inline float warmShare(const float3 colour, const float highest)
+{
+    const float lowest = min(colour.x, min(colour.y, colour.z));
+    return smoothstep(-0.1f, 0.1f, (colour.y - colour.z) / highest) * smoothstep(-0.2f, 0.0f, (colour.x - colour.y) / highest) *
+        smoothstep(0.2f, 1.0f, 1.0f - lowest / highest);
+}
+
+// Other colours above white lose saturation instead of changing their hue, like clipToWhite() in colour_steps.h.
 #define FADE_TO_WHITE 4.0f
 __attribute__((always_inline))
 inline float3 fadeToWhite(float3 colour, const float3 weights)
@@ -30,28 +40,14 @@ inline float3 fadeToWhite(float3 colour, const float3 weights)
     return mix(mix(colour / highest, (float3)(1.0f), neutral), min(colour, 1.0f), warmShare(colour, highest));
 }
 
-#define LIFT 0.4f
-// A colour outside of the screen has a channel below 0. Cutting only that one off makes blue violet and orange red, so green is
-// lifted with it. Not in the dark, where it is noise.
-__attribute__((always_inline))
-inline float3 withoutNegative(float3 colour)
-{
-    const float lowest = min(colour.x, min(colour.y, colour.z)), highest = max(colour.x, max(colour.y, colour.z));
-    if (lowest < 0.0f && highest > 0.0f)
-        colour.y = mix(colour.y, max(colour.y, (colour.y - lowest) / (highest - lowest) * highest), LIFT * smoothstep(0.005f, 0.05f, highest));
-    return colour;
-}
-
 // To the colours of the screen. If the hue is not kept, each channel is clipped by itself.
 __attribute__((always_inline))
-inline float3 toScreenColour(float3 rgb, global const float * T_Final_RGB, int keeps_hue, int lifts)
+inline float3 toScreenColour(float3 rgb, global const float * T_Final_RGB, int keeps_hue)
 {
-    float3 colour = (float3)(
+    const float3 colour = (float3)(
         T_Final_RGB[0] * rgb.x + T_Final_RGB[1] * rgb.y + T_Final_RGB[2] * rgb.z,
         T_Final_RGB[3] * rgb.x + T_Final_RGB[4] * rgb.y + T_Final_RGB[5] * rgb.z,
         T_Final_RGB[6] * rgb.x + T_Final_RGB[7] * rgb.y + T_Final_RGB[8] * rgb.z);
-    if (lifts)
-        colour = withoutNegative(colour);
     return clamp(keeps_hue ? fadeToWhite(colour, (float3)(0.2126f, 0.7152f, 0.0722f)) : colour, 0.0f, 1.0f);
 }
 
@@ -186,7 +182,7 @@ inline float4 standardTone(float4 rgb, read_only image1d_t tone_curve, global co
     rgb.x = standardCurve(tone_curve, rgb.x);
     rgb.y = standardCurve(tone_curve, rgb.y);
     rgb.z = standardCurve(tone_curve, rgb.z);
-    const float3 colour = toScreenColour(rgb.xyz, T_Final_RGB, keeps_hue, 1);
+    const float3 colour = toScreenColour(rgb.xyz, T_Final_RGB, keeps_hue);
     return (float4)(GammaCompress_sRGB(colour.x), GammaCompress_sRGB(colour.y), GammaCompress_sRGB(colour.z), 1.0f);
 }
 
@@ -197,7 +193,7 @@ __attribute__((always_inline))
 inline float4 lookTone(const float4 rgb, read_only image1d_t look_curve, global const float * stage,
     read_only image1d_t user_curve, global const float * T_Final_RGB, int keeps_hue)
 {
-    const float3 colour = toScreenColour(rgb.xyz, T_Final_RGB, keeps_hue, 0);
+    const float3 colour = toScreenColour(rgb.xyz, T_Final_RGB, keeps_hue);
     const float r = sampleTable(look_curve, sqrt(colour.x));
     const float g = sampleTable(look_curve, sqrt(colour.y));
     const float b = sampleTable(look_curve, sqrt(colour.z));
