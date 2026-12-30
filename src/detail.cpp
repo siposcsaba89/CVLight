@@ -31,6 +31,15 @@ constexpr int32_t MEAN_RADIUS = 6;
 constexpr int32_t BLUR_RADIUS = 4; /// before the sharpening
 constexpr int32_t EDGE_REACH = 2; /// of the median against false colours
 constexpr int32_t LARGEST_SHIFT = 24; /// of red and blue by the lens, with the pixels between which it is read
+constexpr int32_t KEPT_EDGE = MARGIN - EDGE_REACH - LARGEST_SHIFT; /// of the tile that the clean colours do not need
+constexpr std::array<int32_t, DetailNoise::SCALES> BLOCK_EDGES{40, 8, 0}; /// the same for the block filter, in pixels of each size
+
+/// The same for the levels of the colours. A level reads 2 steps around what the next one needs.
+constexpr int32_t colourEdge(int32_t level)
+{
+    const int32_t next = level + 1 < FINE_LEVELS ? colourEdge(level + 1) - (4 << level) : KEPT_EDGE;
+    return std::min(KEPT_EDGE - 2 * ENERGY_STEPS[level], next);
+}
 
 std::vector<float> blurWeights()
 {
@@ -65,8 +74,7 @@ public:
     /// One size of the brightness.
     struct Scale
     {
-        Image input, variance, clean, work;
-        Image pilot; /// also holds the input, so that the second pass reads both at once
+        Image input, variance, pilot, clean, work;
     };
 
     struct Images
@@ -80,6 +88,7 @@ public:
         std::array<Image, 2> small_smooth;
         Image small_colours, small_mean, small_taken, small_change;
         Buffer small_kept;
+        Buffer squares, block_weights; /// of the block filter
         Buffer noise, weights, blocks, settings, fringes, fringes_left;
     };
 
@@ -108,14 +117,20 @@ public:
         run("detail_blur", output.img_size, between, output, *images->weights, first_weight, radius, 0, step, edge);
     }
 
-    void filterBlocks(Scale & scale, int32_t index)
+    /// Pixels up to this edge of the image are not cleaned. It is a multiple of 8.
+    void filterBlocks(Scale & scale, int32_t index, int32_t edge)
     {
-        const Region groups = scale.clean->img_size.getBlocks(32, 32);
-        const int32_t table = index * 128;
-        blocks("detail_dct_first")(0, groups, Region(32, 1), *scale.input, *scale.variance, *scale.input, *scale.pilot, *images->blocks,
-            table, values.threshold * values.threshold);
-        blocks("detail_dct_second")(0, groups, Region(32, 1), *scale.input, *scale.variance, *scale.pilot, *scale.clean, *images->blocks,
-            table, values.second_pass);
+        const auto pass = [&](const char * clean, const char * add, const napalm::Img & pilot, napalm::Img & output, int32_t step, float limit,
+                              int32_t edge) {
+            Region size(output.img_size.x - 2 * edge, output.img_size.y - 2 * edge);
+            Region count(size.x / step + 3 - step / 4, size.y / step + 3 - step / 4);
+            blocks(clean)(0, count.getBlocks(16, 16), Region(8, 4), *scale.input, *scale.variance, pilot, *images->squares,
+                *images->block_weights, *images->blocks, index * 128, limit, edge, count.x, count.y);
+            blocks(add)(0, size.getBlocks(2 * GROUP, 2 * GROUP), Region(GROUP, GROUP), *images->squares, *images->block_weights,
+                output, edge, count.x, count.y);
+        };
+        pass("detail_dct_first", "detail_dct_add_first", *scale.input, *scale.pilot, 4, values.threshold * values.threshold, std::max(edge - 8, 0));
+        pass("detail_dct_second", "detail_dct_add_second", *scale.pilot, *scale.clean, 2, values.second_pass, edge);
     }
 
     void cleanBrightness()
@@ -128,7 +143,7 @@ public:
                 run("detail_half", scales[i].input->img_size, *scales[i - 1].input, *scales[i].input);
                 run("detail_half", scales[i].variance->img_size, *scales[i - 1].variance, *scales[i].variance);
             }
-            filterBlocks(scales[i], int32_t(i));
+            filterBlocks(scales[i], int32_t(i), BLOCK_EDGES[i]);
         }
         for (size_t i = scales.size() - 1; i > 0; --i)
         {
@@ -142,12 +157,12 @@ public:
     }
 
     void colourLevel(int32_t level, int32_t step, const napalm::Img & input, napalm::Img & smooth, napalm::Img & mean, napalm::Img & taken, napalm::Buffer & kept,
-        int32_t edge = 0)
+        int32_t edge = 0, int32_t kept_edge = 0)
     {
         run("detail_colour_level", taken.img_size, input, mean, smooth, taken, *images->noise, level, step, values.colour_strength,
-            values.colour_range_brightness, values.colour_range);
+            values.colour_range_brightness, values.colour_range, edge);
         run("detail_colour_keep", taken.img_size, taken, mean, kept, *images->noise, level, ENERGY_STEPS[level], values.colour_strength,
-            values.colour_limits[level], edge);
+            values.colour_limits[level], kept_edge);
     }
 
     /// What a tile stores of the photo.
@@ -246,7 +261,7 @@ void Detail::start(Region photo_size, int32_t tile_size, const DetailNoise & noi
         for (size_t i = 0; i < images.scales.size(); ++i)
             for (Image * image : {&images.scales[i].input, &images.scales[i].variance, &images.scales[i].pilot,
                      &images.scales[i].clean, &images.scales[i].work})
-                *image = p.image(image == &images.scales[i].pilot ? RG : R, Region(full.x >> i, full.y >> i));
+                *image = p.image(R, Region(full.x >> i, full.y >> i));
         images.kept.reset(p.ctx.createBuffer(size_t(full.x) * full.y * 2 * sizeof(float)));
         const Region small = photo_size.getBlocks(SMALL, SMALL);
         for (Image * image : {&images.small_colours, &images.small_mean, &images.small_smooth[0], &images.small_smooth[1]})
@@ -254,6 +269,9 @@ void Detail::start(Region photo_size, int32_t tile_size, const DetailNoise & noi
         images.small_taken = p.image(RG, small);
         images.small_change = p.image(RG, small);
         images.small_kept.reset(p.ctx.createBuffer(size_t(small.x) * small.y * 2 * sizeof(float)));
+        const size_t blocks = size_t(full.x / 2 - BLOCK_EDGES[0] + 3) * (full.y / 2 - BLOCK_EDGES[0] + 3);
+        images.squares.reset(p.ctx.createBuffer(blocks * 64 * sizeof(float)));
+        images.block_weights.reset(p.ctx.createBuffer(blocks * sizeof(float)));
         images.weights = p.buffer(blurWeights());
         p.images = std::move(images);
         p.photo = photo_size;
@@ -294,7 +312,7 @@ void Detail::start(Region photo_size, int32_t tile_size, const DetailNoise & noi
                 for (int column = 0; column < 8; ++column)
                 {
                     const float weight = 1.0f + values.fine_weight * float(std::max(std::max(row, column) - 3, 0));
-                    tables.push_back(coefficients[row * 8 + column] * (weighted ? weight : 1.0f));
+                    tables.push_back(coefficients[column * 8 + row] * (weighted ? weight : 1.0f));
                 }
     }
     p.images->blocks = p.buffer(tables);
@@ -364,14 +382,14 @@ void Detail::Private::calculateTile(const Part & part, const napalm::Img & linea
     {
         for (int32_t level = 0; level < FINE_LEVELS; ++level)
             colourLevel(level, 1 << level, *images->smooth[level % 2], *images->smooth[1 - level % 2], *images->mean, *images->taken, *images->kept,
-                MARGIN - EDGE_REACH - LARGEST_SHIFT);
+                colourEdge(level), KEPT_EDGE);
         const Region small = Region(size).getBlocks(SMALL, SMALL);
         for (const auto & [from, to] : {std::pair(&images->smooth[1], &images->small_colours), std::pair(&images->mean, &images->small_mean)})
             run("detail_colour_small", small, **from, **to, MARGIN, first.x / SMALL, first.y / SMALL, small.x, small.y);
         if (mosaic.pattern != color::MosaicInfo::PATTERN_LINEAR)
         {
             run("detail_clean_colours", full, *scale.clean, *images->smooth[1], *images->kept, *images->smooth[0], *images->noise,
-                MARGIN - EDGE_REACH - LARGEST_SHIFT);
+                KEPT_EDGE);
             run("detail_edges", full, *images->smooth[0], *images->taken, *images->noise, *images->fringes_left, first.x - MARGIN, first.y - MARGIN,
                 MARGIN - EDGE_REACH);
             run("detail_edges_clean", full, *images->taken, *images->smooth[0], *images->kept, *images->noise, MARGIN);

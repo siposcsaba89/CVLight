@@ -205,9 +205,12 @@ kernel void detail_colour_start(read_only image2d_t colours, read_only image2d_t
 
 /// One level of the edge-avoiding wavelet: the smoother colours and what was taken out of them.
 kernel void detail_colour_level(read_only image2d_t input, read_only image2d_t local_mean, write_only image2d_t output,
-    write_only image2d_t taken, global const float * noise, int level, int step, float strength, float range_brightness, float range_colour)
+    write_only image2d_t taken, global const float * noise, int level, int step, float strength, float range_brightness, float range_colour,
+    int edge)
 {
     const int2 place = (int2)(get_global_id(0), get_global_id(1));
+    if (isOutside(place, get_image_dim(input), edge))
+        return;
     const float weights[3] = {0.375f, 0.25f, 0.0625f};
     const float4 mean = at(local_mean, place);
     const float4 own = at(input, place);
@@ -222,7 +225,7 @@ kernel void detail_colour_level(read_only image2d_t input, read_only image2d_t l
             const float4 other = at(input, place + (int2)(column, row) * step);
             const float4 difference = other - own;
             const float distance = difference.z * difference.z * per_brightness + dot(difference.xy * difference.xy, per_colour);
-            const float weight = weights[abs(row)] * weights[abs(column)] * exp(-0.5f * distance);
+            const float weight = weights[abs(row)] * weights[abs(column)] * native_exp(-0.5f * distance);
             sum += weight * (float4)(other.xy, 0.0f, 1.0f);
         }
     }
