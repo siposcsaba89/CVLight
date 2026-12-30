@@ -14,8 +14,8 @@ inline float sampleTable(read_only image1d_t table, float x)
     return read_imagef(table, linear_sampler, x * (get_image_width(table) - 1.0f) + 0.5f).x;
 }
 
-// With WIDE the colours outside sRGB stay as numbers below 0 and above 1, and the curves go on point-symmetrically there. All colours inside
-// sRGB are the same with and without it.
+// With WIDE the colours outside sRGB stay as numbers below 0, and the curves go on point-symmetrically there. The top stays at 1, so that light
+// areas look the same in every space. All colours inside sRGB are the same with and without it.
 #ifdef WIDE
 inline float encoded(const float x)
 {
@@ -27,11 +27,9 @@ inline float lookCurve(read_only image1d_t curve, const float x)
 }
 inline float userCurve(read_only image1d_t curve, const float x)
 {
-    if (x < 0.0f)
-        return 2.0f * sampleTable(curve, 0.0f) - sampleTable(curve, -x);
-    return x > 1.0f ? 2.0f * sampleTable(curve, 1.0f) - sampleTable(curve, 2.0f - x) : sampleTable(curve, x);
+    return x < 0.0f ? 2.0f * sampleTable(curve, 0.0f) - sampleTable(curve, -x) : sampleTable(curve, x);
 }
-#define LIMITED(x) (x)
+#define LIMITED(x) min(x, 1.0f)
 #define SCREEN_LIMITED(x) min(x, 1.0f)
 #else
 #define encoded GammaCompress_sRGB
