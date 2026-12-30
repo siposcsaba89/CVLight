@@ -64,6 +64,7 @@ set (PROGRAMS
     src/kernels/spirv/kernel_histogram.spv
     src/kernels/spirv/hsv_map_correct.spv
     src/kernels/spirv/tone_mapping.spv
+    src/kernels/spirv/tone_wide.spv
     src/kernels/spirv/picture.spv
 )
 # Kernels are embedded into the library by default, so installed/copied binaries work anywhere.

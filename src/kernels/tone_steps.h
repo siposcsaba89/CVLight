@@ -14,6 +14,33 @@ inline float sampleTable(read_only image1d_t table, float x)
     return read_imagef(table, linear_sampler, x * (get_image_width(table) - 1.0f) + 0.5f).x;
 }
 
+// With WIDE the colours outside sRGB stay as numbers below 0 and above 1, and the curves go on point-symmetrically there. All colours inside
+// sRGB are the same with and without it.
+#ifdef WIDE
+inline float encoded(const float x)
+{
+    return x < 0.0f ? -GammaCompress_sRGB(-x) : GammaCompress_sRGB(x);
+}
+inline float lookCurve(read_only image1d_t curve, const float x)
+{
+    return x < 0.0f ? 2.0f * sampleTable(curve, 0.0f) - sampleTable(curve, sqrt(-x)) : sampleTable(curve, sqrt(x));
+}
+inline float userCurve(read_only image1d_t curve, const float x)
+{
+    if (x < 0.0f)
+        return 2.0f * sampleTable(curve, 0.0f) - sampleTable(curve, -x);
+    return x > 1.0f ? 2.0f * sampleTable(curve, 1.0f) - sampleTable(curve, 2.0f - x) : sampleTable(curve, x);
+}
+#define LIMITED(x) (x)
+#define SCREEN_LIMITED(x) min(x, 1.0f)
+#else
+#define encoded GammaCompress_sRGB
+#define lookCurve(curve, x) sampleTable(curve, sqrt(x))
+#define userCurve sampleTable
+#define LIMITED(x) clamp(x, 0.0f, 1.0f)
+#define SCREEN_LIMITED(x) clamp(x, 0.0f, 1.0f)
+#endif
+
 // How much of a colour above white is cut at white in each channel. White light added to orange gives pink, so this is 1 for saturated red,
 // orange and yellow, and 0 for nearly neutral colours such as the sky around the sun.
 __attribute__((always_inline))
@@ -32,8 +59,12 @@ inline float3 fadeToWhite(float3 colour, const float3 weights)
     const float highest = max(colour.x, max(colour.y, colour.z));
     if (highest <= 1.0f)
         return colour;
+#ifdef WIDE
+    const float brightness = max(dot(colour, weights), 0.0f);
+#else
     colour = max(colour, 0.0f);
     const float brightness = dot(colour, weights);
+#endif
     const float darker = brightness / highest;
     const float as_bright = brightness >= 1.0f ? 1.0f : (brightness - darker) / (1.0f - darker);
     const float neutral = min(as_bright, 1.0f - exp(FADE_TO_WHITE * (1.0f - highest)));
@@ -48,7 +79,7 @@ inline float3 toScreenColour(float3 rgb, global const float * T_Final_RGB, int k
         T_Final_RGB[0] * rgb.x + T_Final_RGB[1] * rgb.y + T_Final_RGB[2] * rgb.z,
         T_Final_RGB[3] * rgb.x + T_Final_RGB[4] * rgb.y + T_Final_RGB[5] * rgb.z,
         T_Final_RGB[6] * rgb.x + T_Final_RGB[7] * rgb.y + T_Final_RGB[8] * rgb.z);
-    return clamp(keeps_hue ? fadeToWhite(colour, (float3)(0.2126f, 0.7152f, 0.0722f)) : colour, 0.0f, 1.0f);
+    return SCREEN_LIMITED(keeps_hue ? fadeToWhite(colour, (float3)(0.2126f, 0.7152f, 0.0722f)) : colour);
 }
 
 // The numbers for the light and the colour.
@@ -183,7 +214,7 @@ inline float4 standardTone(float4 rgb, read_only image1d_t tone_curve, global co
     rgb.y = standardCurve(tone_curve, rgb.y);
     rgb.z = standardCurve(tone_curve, rgb.z);
     const float3 colour = toScreenColour(rgb.xyz, T_Final_RGB, keeps_hue);
-    return (float4)(GammaCompress_sRGB(colour.x), GammaCompress_sRGB(colour.y), GammaCompress_sRGB(colour.z), 1.0f);
+    return (float4)(encoded(colour.x), encoded(colour.y), encoded(colour.z), 1.0f);
 }
 
 #define SATURATION_KNOTS 6
@@ -194,9 +225,9 @@ inline float4 lookTone(const float4 rgb, read_only image1d_t look_curve, global 
     read_only image1d_t user_curve, global const float * T_Final_RGB, int keeps_hue)
 {
     const float3 colour = toScreenColour(rgb.xyz, T_Final_RGB, keeps_hue);
-    const float r = sampleTable(look_curve, sqrt(colour.x));
-    const float g = sampleTable(look_curve, sqrt(colour.y));
-    const float b = sampleTable(look_curve, sqrt(colour.z));
+    const float r = lookCurve(look_curve, colour.x);
+    const float g = lookCurve(look_curve, colour.y);
+    const float b = lookCurve(look_curve, colour.z);
 
     const float luma = stage[0] * r + stage[1] * g + stage[2] * b;
     global const float * knots = stage + 7;
@@ -214,8 +245,8 @@ inline float4 lookTone(const float4 rgb, read_only image1d_t look_curve, global 
     const float b_out = luma + cb;
     const float g_out = (luma - stage[0] * r_out - stage[2] * b_out) / stage[1];
     return (float4)(
-        sampleTable(user_curve, clamp(r_out, 0.0f, 1.0f)),
-        sampleTable(user_curve, clamp(g_out, 0.0f, 1.0f)),
-        sampleTable(user_curve, clamp(b_out, 0.0f, 1.0f)),
+        userCurve(user_curve, LIMITED(r_out)),
+        userCurve(user_curve, LIMITED(g_out)),
+        userCurve(user_curve, LIMITED(b_out)),
         1.0f);
 }

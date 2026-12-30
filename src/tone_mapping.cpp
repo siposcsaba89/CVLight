@@ -1,5 +1,6 @@
 #include "CVLight/tone_mapping.h"
 #include <napalm/gen/programs/tone_mapping.h>
+#include <napalm/gen/programs/tone_wide.h>
 
 namespace cvl
 {
@@ -7,10 +8,16 @@ namespace cvl
     {
     public:
         Private(napalm::Context & ctx):
-            tone_mapping(*napalm::ProgramStore::create(&ctx))
+            tone_mapping(*napalm::ProgramStore::create(&ctx)),
+            tone_wide(*napalm::ProgramStore::create(&ctx))
         {
         }
         napalm::gen::tone_mapping tone_mapping;
+        napalm::gen::tone_wide tone_wide;
+        napalm::Kernel & kernel(bool is_wide, const std::string & name)
+        {
+            return is_wide ? tone_wide(name) : tone_mapping(name);
+        }
         ~Private() {}
     };
 
@@ -33,7 +40,8 @@ namespace cvl
         napalm::Buffer * d_Final_RGB,
         bool keeps_hue,
         int32_t device_queue_id,
-        napalm::Buffer * d_light)
+        napalm::Buffer * d_light,
+        bool is_wide)
     {
         int32_t w = sRGB_out->img_size.x;
         int32_t h = sRGB_out->img_size.y;
@@ -42,7 +50,7 @@ namespace cvl
 
         if (d_light)
         {
-            m_private->tone_mapping("light_tone_kernel_sRGB")(
+            m_private->kernel(is_wide, "light_tone_kernel_sRGB")(
                 device_queue_id,
                 napalm::ImgRegion(w, h).getBlocks(loc_size_x, loc_size_y),
                 napalm::ImgRegion(loc_size_x, loc_size_y),
@@ -56,7 +64,7 @@ namespace cvl
         }
         else if (d_user_curve)
         {
-            m_private->tone_mapping("tone_mapping_user_curve_kernel_sRGB")(
+            m_private->kernel(is_wide, "tone_mapping_user_curve_kernel_sRGB")(
                 device_queue_id,
                 napalm::ImgRegion(w, h).getBlocks(loc_size_x, loc_size_y),
                 napalm::ImgRegion(loc_size_x, loc_size_y),
@@ -69,7 +77,7 @@ namespace cvl
         }
         else
         {
-            m_private->tone_mapping("tone_mapping_kernel_sRGB")(
+            m_private->kernel(is_wide, "tone_mapping_kernel_sRGB")(
                 device_queue_id,
                 napalm::ImgRegion(w, h).getBlocks(loc_size_x, loc_size_y),
                 napalm::ImgRegion(loc_size_x, loc_size_y),
@@ -90,11 +98,12 @@ namespace cvl
         napalm::Buffer * d_Final_RGB,
         bool keeps_hue,
         int32_t device_queue_id,
-        napalm::Buffer * d_light)
+        napalm::Buffer * d_light,
+        bool is_wide)
     {
         const int loc_size = 16;
         if (d_light)
-            m_private->tone_mapping("light_look_kernel_sRGB")(
+            m_private->kernel(is_wide, "light_look_kernel_sRGB")(
                 device_queue_id,
                 napalm::ImgRegion(sRGB_out->img_size.x, sRGB_out->img_size.y).getBlocks(loc_size, loc_size),
                 napalm::ImgRegion(loc_size, loc_size),
@@ -107,7 +116,7 @@ namespace cvl
                 int32_t(keeps_hue),
                 d_light);
         else
-            m_private->tone_mapping("camera_look_kernel_sRGB")(
+            m_private->kernel(is_wide, "camera_look_kernel_sRGB")(
                 device_queue_id,
                 napalm::ImgRegion(sRGB_out->img_size.x, sRGB_out->img_size.y).getBlocks(loc_size, loc_size),
                 napalm::ImgRegion(loc_size, loc_size),
@@ -118,5 +127,17 @@ namespace cvl
                 d_user_curve,
                 d_Final_RGB,
                 int32_t(keeps_hue));
+    }
+
+    void ToneMapping::toOutputSpace(const napalm::Img * wide, napalm::Img * out, napalm::Buffer * d_space, int32_t device_queue_id)
+    {
+        const int loc_size = 16;
+        m_private->tone_wide("to_output_space")(
+            device_queue_id,
+            napalm::ImgRegion(out->img_size.x, out->img_size.y).getBlocks(loc_size, loc_size),
+            napalm::ImgRegion(loc_size, loc_size),
+            wide,
+            out,
+            d_space);
     }
 }
