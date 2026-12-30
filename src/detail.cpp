@@ -374,7 +374,7 @@ void Detail::Private::calculateTile(const Part & part, const napalm::Img & linea
                 MARGIN - EDGE_REACH - LARGEST_SHIFT);
             run("detail_edges", full, *images->smooth[0], *images->taken, *images->noise, *images->fringes_left, first.x - MARGIN, first.y - MARGIN,
                 MARGIN - EDGE_REACH);
-            run("detail_edges_clean", full, *images->taken, *images->kept, MARGIN);
+            run("detail_edges_clean", full, *images->taken, *images->smooth[0], *images->kept, *images->noise, MARGIN);
         }
     }
 

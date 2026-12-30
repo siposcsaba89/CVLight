@@ -340,14 +340,23 @@ kernel void detail_move_colours(read_only image2d_t mosaic, write_only image2d_t
     const float4 across = cubic(moved.x - corner.x);
     const float4 down = cubic(moved.y - corner.y);
     const int2 first = place + 2 * (convert_int2(corner) - 1);
-    float sum = 0.0f;
+    const int2 size = get_image_dim(mosaic);
+    float sum = 0.0f, low = 1e9f, high = -1e9f;
     for (int row = 0; row < 4; ++row)
     {
-        const int2 from = first + (int2)(0, 2 * row);
-        const float line = across.x * at(mosaic, from).x + across.y * at(mosaic, from + (int2)(2, 0)).x +
-            across.z * at(mosaic, from + (int2)(4, 0)).x + across.w * at(mosaic, from + (int2)(6, 0)).x;
-        sum += (row == 0 ? down.x : row == 1 ? down.y : row == 2 ? down.z : down.w) * line;
+        const int y = mirror(first.y + 2 * row, size.y);
+        const float a = at(mosaic, (int2)(mirror(first.x, size.x), y)).x;
+        const float b = at(mosaic, (int2)(mirror(first.x + 2, size.x), y)).x;
+        const float c = at(mosaic, (int2)(mirror(first.x + 4, size.x), y)).x;
+        const float d = at(mosaic, (int2)(mirror(first.x + 6, size.x), y)).x;
+        sum += (row == 0 ? down.x : row == 1 ? down.y : row == 2 ? down.z : down.w) * dot(across, (float4)(a, b, c, d));
+        if (row == 1 || row == 2)
+        {
+            low = min(low, min(b, c));
+            high = max(high, max(b, c));
+        }
     }
+    sum = clamp(sum, low, high); // no dark or bright rims in only one colour
     write_imagef(output, place, (float4)(sum));
 }
 
@@ -361,7 +370,10 @@ INLINE float greenBetween(read_only image2d_t colours, float2 place)
     return mix(upper, lower, part.y);
 }
 
-/// Red and blue without the green of the place where they would be without the fringes of the lens.
+#define DARKEST 0.002f
+
+/// Red and blue without the green of the place where they would be without the fringes of the lens, relative to the brightness. So a small
+/// light has its colour as far as it reaches.
 kernel void detail_edges(read_only image2d_t colours, write_only image2d_t output, global const float * noise, global const float * fringes,
     int first_x, int first_y, int edge)
 {
@@ -373,7 +385,7 @@ kernel void detail_edges(read_only image2d_t colours, write_only image2d_t outpu
     const float2 own = convert_float2(place);
     const float red = greenBetween(colours, own - movedBy(in_photo, fringes, fringes + 3));
     const float blue = greenBetween(colours, own - movedBy(in_photo, fringes, fringes + 12));
-    const float2 difference = (colour.xz - (float2)(red, blue)) * (0.5f / sqrt(max(colour.w * colour.w, 0.25f * noise[3])));
+    const float2 difference = (colour.xz - (float2)(red, blue)) / max(colour.w * colour.w, DARKEST);
     write_imagef(output, place, (float4)(difference, 0.0f, 0.0f));
 }
 
@@ -381,7 +393,7 @@ kernel void detail_edges(read_only image2d_t colours, write_only image2d_t outpu
 
 /// The demosaicing guesses wrong colours on fine details. They stand alone among the pixels around them. A real thin line has at least two
 /// more pixels of its colour there, so only what goes beyond the third lowest and the third highest of nine is taken away.
-kernel void detail_edges_clean(read_only image2d_t edges, global float * kept, int edge)
+kernel void detail_edges_clean(read_only image2d_t edges, read_only image2d_t colours, global float * kept, global const float * noise, int edge)
 {
     const int2 place = (int2)(get_global_id(0), get_global_id(1));
     const int2 size = get_image_dim(edges);
@@ -396,7 +408,9 @@ kernel void detail_edges_clean(read_only image2d_t edges, global float * kept, i
     ORDER(1, 4); ORDER(4, 7); ORDER(1, 4); ORDER(2, 5); ORDER(5, 8); ORDER(2, 5);
     ORDER(1, 3); ORDER(5, 7); ORDER(2, 6); ORDER(2, 3); ORDER(5, 6);
     const int index = place.y * size.x + place.x;
-    vstore2(vload2(index, kept) + clamp(own, v2, v6) - own, index, kept);
+    const float root = at(colours, place).w;
+    const float scale = 0.5f * max(root * root, DARKEST) / sqrt(max(root * root, 0.25f * noise[3]));
+    vstore2(vload2(index, kept) + (clamp(own, v2, v6) - own) * scale, index, kept);
 }
 
 /// What a tile knows about a pixel before it is sharpened.
