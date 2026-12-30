@@ -1,6 +1,7 @@
 #include "CVLight/detail.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <optional>
 #include <vector>
@@ -329,6 +330,12 @@ void Detail::Private::demosaicPart(Region first, const napalm::Img & linear, flo
     else
         run("detail_repair", full, linear, *images->mosaic, black, white, first.x - MARGIN, first.y - MARGIN, photo.x, photo.y,
             noise.scale, noise.offset, values.hot_pixel_limit);
+    if (std::getenv("BEFORE") && !is_xtrans)
+    {
+        run("detail_move_colours", full, *images->mosaic, *images->work, *images->fringes,
+            int32_t(color::startingAt(mosaic, first.x - MARGIN, first.y - MARGIN).pattern), first.x - MARGIN, first.y - MARGIN);
+        std::swap(images->mosaic, images->work);
+    }
     const float strongest = std::ranges::max(noise.multipliers);
     const float brightest = highlights ? clipped_photo.brightest : 1.0f;
     DemosaicSettings settings{.brightest = -NOTHING, .lowest = NOTHING, .highest = -NOTHING, .noise_scale = noise.scale, .noise_offset = noise.offset};
@@ -360,11 +367,12 @@ void Detail::Private::calculateTile(const Part & part, const napalm::Img & linea
         const Region small = Region(size).getBlocks(SMALL, SMALL);
         for (const auto & [from, to] : {std::pair(&images->smooth[1], &images->small_colours), std::pair(&images->mean, &images->small_mean)})
             run("detail_colour_small", small, **from, **to, MARGIN, first.x / SMALL, first.y / SMALL, small.x, small.y);
-        if (mosaic.pattern != color::MosaicInfo::PATTERN_LINEAR)
+        const Buffer none = buffer(std::vector<float>(21, 0.0f));
+        if (mosaic.pattern != color::MosaicInfo::PATTERN_LINEAR && !std::getenv("NO_EDGES"))
         {
             run("detail_clean_colours", full, *scale.clean, *images->smooth[1], *images->kept, *images->smooth[0], *images->noise,
                 MARGIN - EDGE_REACH - LARGEST_SHIFT);
-            run("detail_edges", full, *images->smooth[0], *images->taken, *images->noise, *images->fringes, first.x - MARGIN, first.y - MARGIN,
+            run("detail_edges", full, *images->smooth[0], *images->taken, *images->noise, std::getenv("BEFORE") ? *none : *images->fringes, first.x - MARGIN, first.y - MARGIN,
                 MARGIN - EDGE_REACH);
             run("detail_edges_clean", full, *images->taken, *images->kept, MARGIN);
         }

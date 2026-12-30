@@ -314,6 +314,43 @@ kernel void detail_clean_colours(read_only image2d_t clean, read_only image2d_t 
         write_imagef(output, place, (float4)(cleanColour(place, clean, smooth, kept, noise[3]), at(clean, place).x));
 }
 
+/// Red and blue of a Bayer pattern move to where they would be without the fringes of the lens. Catmull-Rom between pixels of the same colour.
+INLINE float4 cubic(float x)
+{
+    return 0.5f * (float4)(
+        -x * (1.0f - x) * (1.0f - x),
+        x * x * (3.0f * x - 5.0f) + 2.0f,
+        x * (x * (4.0f - 3.0f * x) + 1.0f),
+        x * x * (x - 1.0f));
+}
+
+kernel void detail_move_colours(read_only image2d_t mosaic, write_only image2d_t output, global const float * fringes, int pattern, int first_x,
+    int first_y)
+{
+    const int2 place = (int2)(get_global_id(0), get_global_id(1));
+    const int colour = ((place.y + pattern / 2) & 1) + ((place.x + (pattern & 1)) & 1);
+    if (colour == 1)
+    {
+        write_imagef(output, place, at(mosaic, place));
+        return;
+    }
+    const float2 in_photo = convert_float2(place + (int2)(first_x, first_y)) + 0.5f;
+    const float2 moved = 0.5f * movedBy(in_photo, fringes, fringes + (colour == 0 ? 3 : 12));
+    const float2 corner = floor(moved);
+    const float4 across = cubic(moved.x - corner.x);
+    const float4 down = cubic(moved.y - corner.y);
+    const int2 first = place + 2 * (convert_int2(corner) - 1);
+    float sum = 0.0f;
+    for (int row = 0; row < 4; ++row)
+    {
+        const int2 from = first + (int2)(0, 2 * row);
+        const float line = across.x * at(mosaic, from).x + across.y * at(mosaic, from + (int2)(2, 0)).x +
+            across.z * at(mosaic, from + (int2)(4, 0)).x + across.w * at(mosaic, from + (int2)(6, 0)).x;
+        sum += (row == 0 ? down.x : row == 1 ? down.y : row == 2 ? down.z : down.w) * line;
+    }
+    write_imagef(output, place, (float4)(sum));
+}
+
 INLINE float greenBetween(read_only image2d_t colours, float2 place)
 {
     const float2 corner = floor(place);
