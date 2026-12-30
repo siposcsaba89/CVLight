@@ -1,3 +1,4 @@
+#include "white_steps.h"
 #include "tone_steps.h"
 
 kernel
