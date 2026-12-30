@@ -1,3 +1,5 @@
+#include "rounding.h"
+
 #pragma OPENCL EXTENSION cl_khr_local_int32_base_atomics : enable
 
 //
@@ -159,7 +161,7 @@ void histogram_sum_partial_results_unorm8(global uint *partial_histogram, int nu
 // we store 256 Red bins, followed by 256 Green bins and then the 256 Blue bins.
 //
 kernel
-void histogram_image_rgba_unorm8(image2d_t img, int num_pixels_per_workitem, global uint *histogram, int first_row, int rows)
+void histogram_image_rgba_unorm8(image2d_t img, int num_pixels_per_workitem, global uint *histogram, int first_row, int rows, int picture_row)
 {
     int     local_size = (int)get_local_size(0) * (int)get_local_size(1);
     int     image_width = get_image_width(img);
@@ -194,7 +196,7 @@ void histogram_image_rgba_unorm8(image2d_t img, int num_pixels_per_workitem, glo
                 (int2)(idx, first_row + y));
     
             // no numbers of 8 bits, with which the driver of the Adreno 830 counts in the wrong channel
-            const int3 bins = convert_int3(rint(clamp(clr.xyz, 0.0f, 1.0f) * 255.0f));
+            const int3 bins = convert_int3(roundedTo8Bits(clr.xyz, (int2)(idx, picture_row + y)));
             atom_inc(&tmp_histogram[bins.x]);
             atom_inc(&tmp_histogram[256 + bins.y]);
             atom_inc(&tmp_histogram[512 + bins.z]);
@@ -227,7 +229,7 @@ void histogram_image_rgba_unorm8(image2d_t img, int num_pixels_per_workitem, glo
 // Adds the number of pixels with at least one channel that an 8-bit image shows as 255 when it is rounded. White can be
 // a little less than 1 after the sRGB gamma.
 kernel
-void count_clipped(read_only image2d_t img, int num_pixels_per_workitem, global uint * count, int first_row, int rows)
+void count_clipped(read_only image2d_t img, int num_pixels_per_workitem, global uint * count, int first_row, int rows, int picture_row)
 {
     const int width = get_image_width(img);
     const int y = get_global_id(1);
@@ -239,7 +241,7 @@ void count_clipped(read_only image2d_t img, int num_pixels_per_workitem, global 
     for (int x = first; x < min(first + num_pixels_per_workitem, width); ++x)
     {
         const float4 clr = read_imagef(img, (int2)(x, first_row + y));
-        clipped += rint(max(clr.x, max(clr.y, clr.z)) * 255.0f) >= 255.0f ? 1 : 0;
+        clipped += any(roundedTo8Bits(clr.xyz, (int2)(x, picture_row + y)) >= 255.0f) ? 1 : 0;
     }
     if (clipped > 0)
         atomic_add(count, (uint)clipped);

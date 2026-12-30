@@ -64,7 +64,8 @@ namespace cvl
                 num_pixel_per_thread,
                 m_private->m_d_temporal_histograms.get(),
                 part.first,
-                part.count);
+                part.count,
+                part.in_picture);
             
             auto block_size_agg = napalm::ImgRegion(256);
             auto block_num_agg = napalm::ImgRegion(256 * 3).getBlocks(block_size_agg);
@@ -94,7 +95,8 @@ namespace cvl
             num_pixel_per_thread,
             d_count,
             part.first,
-            part.count);
+            part.count,
+            part.in_picture);
     }
 
     napalm::Buffer * Histogram::getHistogram()

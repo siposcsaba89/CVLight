@@ -19,10 +19,9 @@ Convert::Convert(napalm::Context & ctx)
 {
     m_private.reset(new Private(&ctx));
 }
-void Convert::convertToBuffer(const napalm::Img & img, napalm::Buffer & buffer, ConvertTo convert_to)
+void Convert::convertToBuffer(const napalm::Img & img, napalm::Buffer & buffer, ConvertTo convert_to, int32_t first_row)
 {
     const char * kernel = nullptr;
-    float element_scale = 255.0f;
     int32_t pixel_size = 0;
     switch (convert_to)
     {
@@ -37,7 +36,6 @@ void Convert::convertToBuffer(const napalm::Img & img, napalm::Buffer & buffer, 
     case cvl::CONVERT_IMG_TO_BUFFER_RGB16:
         kernel = "img_to_buff_rgb16";
         pixel_size = 6;
-        element_scale = 65535.0f;
         break;
     default:
         throw napalm::Error("this conversion of an image is not implemented");
@@ -49,7 +47,10 @@ void Convert::convertToBuffer(const napalm::Img & img, napalm::Buffer & buffer, 
 
     auto block_size = napalm::ImgRegion(16, 16);
     auto block_num = napalm::ImgRegion(w, h).getBlocks(block_size);
-    m_private->convert_kernel(kernel)(0, block_num, block_size, img, buffer, element_scale, w, h);
+    if (convert_to == cvl::CONVERT_IMG_TO_BUFFER_RGB16)
+        m_private->convert_kernel(kernel)(0, block_num, block_size, img, buffer, 65535.0f, w, h);
+    else
+        m_private->convert_kernel(kernel)(0, block_num, block_size, img, buffer, w, h, first_row);
 }
 Convert::~Convert()
 {

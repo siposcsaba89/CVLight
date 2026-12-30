@@ -1,4 +1,5 @@
 #include "colour_steps.h"
+#include "rounding.h"
 #include "tone_steps.h"
 
 #define HAS_HUE_SAT_MAP 1
@@ -63,5 +64,6 @@ void picture_kernel(
             rgb = (float4)(sampleTable(user_curve, rgb.x), sampleTable(user_curve, rgb.y), sampleTable(user_curve, rgb.z), 1.0f);
     }
     // the driver may round halves to 8 bits in its own way, values that are exact in 8 bits are the same everywhere
-    write_imagef(img_out, (int2)(position.x, position.y + first_row), rint(rgb * 255.0f) / 255.0f);
+    const int2 place = (int2)(position.x, position.y + first_row);
+    write_imagef(img_out, place, (float4)(roundedTo8Bits(rgb.xyz, place) / 255.0f, 1.0f));
 }

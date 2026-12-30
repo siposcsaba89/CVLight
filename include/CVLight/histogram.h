@@ -10,6 +10,7 @@ namespace cvl
     {
         int32_t first = 0;
         int32_t count = 0;
+        int32_t in_picture = 0; /// the row of the whole picture that the first one shows
     };
 
     class Histogram

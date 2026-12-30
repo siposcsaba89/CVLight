@@ -20,7 +20,8 @@ class Convert
 {
 public:
     Convert(napalm::Context & ctx);
-    void convertToBuffer(const napalm::Img & img, napalm::Buffer & buffer, ConvertTo);
+    /// first_row is the row of the whole picture that the image begins with.
+    void convertToBuffer(const napalm::Img & img, napalm::Buffer & buffer, ConvertTo, int32_t first_row = 0);
     ~Convert();
 private:
     struct Private;
