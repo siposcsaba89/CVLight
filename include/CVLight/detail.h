@@ -52,6 +52,7 @@ namespace cvl
         /// By how much the lens moves red and blue, in pixels of the photo: centre x and y, 1 / unit, 7 terms of red, x and y by which all
         /// of red is moved, the same for blue.
         std::array<float, 21> fringes{};
+        bool moves_colours = false; /// red and blue of a Bayer pattern move back before the demosaic, so that the photo has no fringes
     };
 
     /// Reduces noise and sharpens between the linear raw image and the demosaiced photo. The photo is divided into tiles, so
