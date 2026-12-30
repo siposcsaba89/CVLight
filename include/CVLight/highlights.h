@@ -32,6 +32,7 @@ namespace cvl
             const Areas * areas = nullptr; /// from findAreas()
             float noise_scale = 0.0f; /// see DemosaicSettings
             float noise_offset = 0.0f;
+            float curve = 0.0f;
 
             /// Multiplied by them, the brightest rebuilt colours are 1.
             std::array<float, 3> scales() const;

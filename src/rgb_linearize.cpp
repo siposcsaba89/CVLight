@@ -163,7 +163,8 @@ namespace cvl
                 settings.noise_scale * green, settings.noise_offset * green * green);
         }
         else
-            run(m_private->demosaic("dfpd_demosaic_image_image_avalue_kernel"), int32_t(mosaic_info.pattern));
+            run(m_private->demosaic("dfpd_demosaic_image_image_avalue_kernel"), int32_t(mosaic_info.pattern),
+                settings.curve * settings.multipliers[1]);
     }
 
     void RGBLinearize::copyColours(const napalm::Img & photo, napalm::Img & output, napalm::ImgRegion first)

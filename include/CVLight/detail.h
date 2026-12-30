@@ -21,6 +21,7 @@ namespace cvl
         float scale = 0.0f;
         float offset = 0.0f;
         std::array<float, 3> multipliers{1.0f, 1.0f, 1.0f}; /// as shot, green is 1
+        float demosaic_curve = 0.0f; /// see DemosaicSettings, the bands must be measured with it
         float brightness_offset = 0.0f; /// added before the square root
         /// After the demosaic the variance of a band is the product with (red, green, blue, 1).
         std::array<std::array<std::array<float, 4>, BANDS>, CHANNELS> bands{};

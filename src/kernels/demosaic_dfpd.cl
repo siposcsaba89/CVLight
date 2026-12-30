@@ -188,8 +188,22 @@ inline void loadDataFromBuffer(local ushort * bayer, global const uint16_t * bay
     barrier(CLK_LOCAL_MEM_FENCE);
 }
 
+// A root that is straight below black and nearly straight everywhere when curve is large. It keeps 0 and 1. Without a curve nothing changes.
+inline float toCurve(float value, float curve)
+{
+    return curve > 0.0f ? value * (sqrt(1.0f + curve) + sqrt(curve)) / (sqrt(max(value, 0.0f) + curve) + sqrt(curve)) : value;
+}
+
+inline float3 fromCurve(float3 value, float curve)
+{
+    if (curve <= 0.0f)
+        return value;
+    const float3 root = value / (sqrt(1.0f + curve) + sqrt(curve));
+    return root * (max(root, 0.0f) + 2.0f * sqrt(curve));
+}
+
 inline void loadDataFromImage(local ushort * bayer, read_only image2d_t bayer_in,
-    const int w, const int h, const int pattern, const float black, const float white, const float brightest, const float3 multipliers)
+    const int w, const int h, const int pattern, const float black, const float white, const float brightest, const float3 multipliers, const float curve)
 {
     const sampler_t samplerA = CLK_NORMALIZED_COORDS_FALSE |
         CLK_ADDRESS_CLAMP_TO_EDGE |
@@ -206,7 +220,7 @@ inline void loadDataFromImage(local ushort * bayer, read_only image2d_t bayer_in
         const int gy = dfpdMirror(org_y + idx / DFPD_S_W, h);
         const float value = (min(read_imagef(bayer_in, samplerA, (int2)(gx, gy)).x, brightest) - black) / (white - black);
         const float multiplier = isRed(gy, gx, pattern) ? multipliers.x : isBlue(gy, gx, pattern) ? multipliers.z : multipliers.y;
-        bayer[idx] = convert_ushort_sat_rte(value * multiplier * LOCAL_RANGE + LOCAL_BLACK);
+        bayer[idx] = convert_ushort_sat_rte(toCurve(value * multiplier, curve) * LOCAL_RANGE + LOCAL_BLACK);
     }
     barrier(CLK_LOCAL_MEM_FENCE);
 }
@@ -349,6 +363,7 @@ void dfpd_demosaic_image_image_avalue_kernel(
     read_only image2d_t bayer_in,
     write_only image2d_t rgb_out,
     int bayer_pattern,
+    float curve,
     int w,
     int h,
     float black,
@@ -379,7 +394,7 @@ void dfpd_demosaic_image_image_avalue_kernel(
     // Every local entry read by the stages is written by a previous stage (see the
     // halo derivation above), so no zero initialisation is necessary.
     const float3 multipliers = (float3)(red, green, blue);
-    loadDataFromImage(bayer, bayer_in, w, h, bayer_pattern, black, white, brightest, multipliers);
+    loadDataFromImage(bayer, bayer_in, w, h, bayer_pattern, black, white, brightest, multipliers, curve);
 
     demosaic_dfpd(bayer, bayer_pattern,
         R, B, G_v, G_h,
@@ -391,7 +406,7 @@ void dfpd_demosaic_image_image_avalue_kernel(
     if (jj < h && ii < w)
     {
         const int index = i + j * s_w;
-        const float3 colour = ((float3)(R[index], G_v[index], B[index]) - LOCAL_BLACK) / (LOCAL_RANGE * multipliers);
+        const float3 colour = fromCurve(((float3)(R[index], G_v[index], B[index]) - LOCAL_BLACK) / LOCAL_RANGE, curve) / multipliers;
         write_imagef(rgb_out, (int2)(ii, jj), (float4)(clamp(output_black + (1.0f - output_black) * colour, lowest, highest), 1.0f));
     }
 }

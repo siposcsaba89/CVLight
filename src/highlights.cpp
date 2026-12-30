@@ -177,7 +177,7 @@ void Highlights::demosaic(const Photo & photo, napalm::Img & output, RGBLineariz
     m_private->repair(photo, *balanced, Region(0, 0), {}, RANGE_16_BIT, BLACK_16_BIT, true);
     const float green = photo.multipliers[1] / photo.brightest;
     demosaic.demosaic(balanced.get(), &output, photo.mosaic, {.black = BLACK_16_BIT, .output_black = output_black,
-        .noise_scale = photo.noise_scale * green, .noise_offset = photo.noise_offset * green * green});
+        .noise_scale = photo.noise_scale * green, .noise_offset = photo.noise_offset * green * green, .curve = photo.curve * green});
     m_private->ctx.finish(0);
 }
 

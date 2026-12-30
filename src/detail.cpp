@@ -357,7 +357,8 @@ void Detail::Private::demosaicPart(Region first, const napalm::Img & linear, flo
     }
     const float strongest = std::ranges::max(noise.multipliers);
     const float brightest = highlights ? clipped_photo.brightest : 1.0f;
-    DemosaicSettings settings{.brightest = -NOTHING, .lowest = NOTHING, .highest = -NOTHING, .noise_scale = noise.scale, .noise_offset = noise.offset};
+    DemosaicSettings settings{.brightest = -NOTHING, .lowest = NOTHING, .highest = -NOTHING, .noise_scale = noise.scale, .noise_offset = noise.offset,
+        .curve = noise.demosaic_curve};
     std::ranges::transform(noise.multipliers, settings.multipliers.begin(), [&](float value) { return value / (strongest * brightest); });
     demosaic.demosaic(images->mosaic.get(), images->colours.get(), color::startingAt(mosaic, first.x - MARGIN, first.y - MARGIN), settings);
 }

@@ -20,6 +20,9 @@ namespace cvl
         /// The variance of a value x of the input, from black to white as 0 to 1, is noise_scale * x + noise_offset. For X-Trans.
         float noise_scale = 0.0f;
         float noise_offset = 0.0f;
+        /// For Bayer: the colours are filled in after sqrt(x + curve), with x from black to white of green as 0 to 1, which gives fewer
+        /// false colours at edges. The larger, the straighter it is. 0 is without.
+        float curve = 0.0f;
     };
 
     class RGBLinearize
